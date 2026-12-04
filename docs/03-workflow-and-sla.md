@@ -243,7 +243,7 @@ Hệ thống thực thi các quy tắc sau:
 
 Ví dụ, hệ thống ngăn phân công xung đột khi hai Agent cùng đăng ký một ticket chưa có người phụ trách, hoặc khi Admin phân công trong lúc có yêu cầu đang chờ.
 
-Khi phân công thành công, các yêu cầu đang chờ không còn đủ điều kiện chuyển sang `CANCELLED` trong cùng giao dịch.
+Khi phân công thành công, các yêu cầu đang chờ không còn đủ điều kiện chuyển sang `CANCELLED` trong cùng giao dịch. Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định.
 
 Hệ thống lưu thay đổi phân công và quyết định về yêu cầu đăng ký trong lịch sử hoạt động.
 
@@ -316,7 +316,7 @@ MVP hỗ trợ hai mốc SLA xử lý:
 
 ### 8.2. Các mốc SLA do Customer đề xuất
 
-Khi gửi ticket, Customer thấy mốc First Response và Resolution mặc định của Priority đã chọn. Với mỗi mốc, Customer chọn riêng `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tự tính từ mốc mặc định, làm tròn đến phút nguyên với tối thiểu một phút và từ chối giá trị ngoài các lựa chọn.
+Khi gửi ticket, Customer thấy mốc First Response và Resolution mặc định của Priority đã chọn. Với mỗi mốc, Customer chọn riêng `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tự tính từ mốc mặc định, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`, và từ chối giá trị ngoài các lựa chọn. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14.
 
 Các giá trị này là đề xuất cho đến khi Admin hoàn tất xét duyệt.
 
@@ -366,6 +366,9 @@ Các thao tác dưới đây tự chúng không hoàn tất First Response SLA:
 - Gửi yêu cầu đăng ký nhận hoặc quyết định về yêu cầu đó.
 - Đổi trạng thái mà chưa có phản hồi công khai hợp lệ.
 - Gửi thông báo tự động.
+- Phản hồi công khai của Admin.
+
+Admin được gửi phản hồi công khai trên ticket `ACCEPTED` ở `OPEN`, `IN_PROGRESS` hoặc `WAITING_FOR_CUSTOMER`. Phản hồi này không hoàn tất First Response.
 
 Lời nhắn công khai khi chuyển sang chờ được tính nếu đó là phản hồi hợp lệ đầu tiên của Agent đang phụ trách. Nếu gửi sau hạn, hệ thống ghi thời điểm phản hồi thực tế và giữ kết quả vi phạm theo mục 8.8. Nếu đã có phản hồi hợp lệ, giữ nguyên thời điểm đầu tiên.
 
@@ -397,6 +400,12 @@ Với mỗi ticket được chấp nhận, hệ thống xác định được:
 - Các khoảng tạm dừng hợp lệ của Resolution SLA.
 
 Hoàn tất trước hoặc đúng thời hạn là `MET`. Khi đã qua hạn mà chưa hoàn tất, SLA là `BREACHED` và thời điểm hoàn tất còn trống. Nếu hoàn tất sau hạn, giữ `BREACHED` và ghi thời điểm hoàn tất thực tế. Áp dụng cùng quy tắc cho First Response và Resolution.
+
+- `due_at` là deadline. `breached_at` là thời điểm hệ thống lần đầu phát hiện và ghi nhận vi phạm. Giá trị đã ghi được giữ nguyên.
+- GET chỉ tính trạng thái SLA hiệu lực và không ghi dữ liệu.
+- Vi phạm được ghi tại thao tác đánh giá chu kỳ SLA tương ứng, trong cùng giao dịch: phản hồi công khai đủ điều kiện hoàn tất First Response (gồm lời nhắn khi chuyển sang chờ và tóm tắt khi resolve), chuyển sang `WAITING_FOR_CUSTOMER` (đánh giá Resolution trước khi mở khoảng pause) và resolve (hoàn tất Resolution).
+- Resolution có khoảng pause hợp lệ đang mở không phát sinh vi phạm chỉ vì đã qua `due_at` cũ. Nếu đã vi phạm trước khi pause, giữ `BREACHED` và bằng chứng vi phạm.
+- Resume đóng khoảng pause, gia hạn `due_at` theo thời lượng đã chờ và giữ `breached_at` đã có.
 
 Phép tính SLA sử dụng một chuẩn thời gian nhất quán, chẳng hạn lưu thời điểm theo UTC và hiển thị theo múi giờ của người dùng.
 
@@ -434,6 +443,8 @@ Bản ghi hoạt động gồm người thực hiện, thao tác, thời điểm
 Thông báo cho Customer và lịch sử hoạt động nội bộ được quản lý riêng. Ghi chú nội bộ và dữ liệu quản trị hạn chế chỉ hiển thị cho người có quyền.
 
 MVP thông báo trong ứng dụng cho Customer khi Admin chấp nhận hoặc từ chối, khi Agent yêu cầu bổ sung thông tin và khi Admin đóng ticket. Điều chỉnh Priority/SLA được giải thích trong thông báo chấp nhận. Thông báo hoàn tất gửi ở `CLOSED`, kèm đường dẫn tới kết quả công khai trên ticket. Email dành cho giai đoạn sau.
+
+Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định.
 
 Hệ thống lưu cập nhật nghiệp vụ, lịch sử và thông báo bắt buộc trong cùng giao dịch. Chỉ báo thành công sau khi lưu xong.
 
@@ -495,6 +506,12 @@ Nếu thao tác thất bại, hệ thống trả lỗi phù hợp và giữ dữ
 - Phân công trực tiếp xảy ra cùng lúc với yêu cầu đăng ký đang chờ.
 - Các thao tác đồng thời không thể tạo nhiều người phụ trách hiện tại.
 - Yêu cầu đăng ký hết điều kiện không thể được dùng để phân công.
+- Agent B đăng ký nhận ticket đã giao Agent A, đang chờ duyệt, đã bị từ chối hoặc ID không tồn tại: nhận `404`, không sinh claim hay sự kiện.
+- Cạnh tranh: giao dịch kiểm thử giữ khóa ticket, gửi claim của Agent B, rồi giao ticket cho Agent A và commit. Agent B nhận `409 ALREADY_ASSIGNED`. Claim gửi sau đó nhận `404`.
+- Claim lặp, tuần tự và đồng thời: đúng một yêu cầu `PENDING`, yêu cầu còn lại nhận `409 CLAIM_ALREADY_PENDING`.
+- Từ chối claim tạo đúng một thông báo. Nếu ghi thông báo thất bại, claim vẫn `PENDING`. Sau khi ticket được giao cho Agent khác, thông báo trả `ticketId = null`.
+- Duyệt claim hoặc giao trực tiếp tạo đúng một thông báo cho Agent được giao, không tạo thông báo cho claim bị hủy hoặc cho Customer.
+- Timeline của Customer không có `TICKET_ASSIGNED` và `SLA_BREACHED`, kể cả trong `total`. Kết quả SLA vẫn có trong `sla` của chi tiết ticket.
 
 ### 11.3. Trạng thái xử lý
 
@@ -536,4 +553,4 @@ Nếu thao tác thất bại, hệ thống trả lỗi phù hợp và giữ dữ
 - `docs/01-project-scope.md`
 - `docs/02-roles-and-permissions.md`
 - `docs/04-data-model.md`
-- `docs/05-api-design.md` (dự kiến)
+- [Thiết kế REST API](05-api-design.md)

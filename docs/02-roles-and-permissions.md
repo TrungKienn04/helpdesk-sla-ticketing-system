@@ -114,7 +114,7 @@ Admin phải tuân theo quy tắc toàn vẹn dữ liệu. Các quyết định 
 | Sửa Priority/SLA sau khi ticket được chấp nhận | Không | Không | Không trong MVP |
 | Bắt đầu, chờ Customer, tiếp tục hoặc đánh dấu xử lý xong | Không | Chỉ Agent đang phụ trách, theo mục 4.5 | Không |
 | Đóng ticket `RESOLVED` | Không | Không | Có |
-| Gửi phản hồi công khai | Ticket của mình | Ticket được quyền xử lý | Ticket được quyền xử lý |
+| Gửi phản hồi công khai | Ticket của mình | Ticket được quyền xử lý | Ticket `ACCEPTED` ở `OPEN`, `IN_PROGRESS` hoặc `WAITING_FOR_CUSTOMER`. Không hoàn tất First Response |
 | Thêm ghi chú nội bộ | Không | Theo quyền truy cập | Có |
 | Đọc ghi chú nội bộ | Không | Theo quyền truy cập | Có |
 | Xem lịch sử hoạt động của ticket | Sự kiện được phép trên ticket của mình | Theo quyền truy cập | Có |
@@ -165,6 +165,7 @@ Khi từ chối ticket:
 - Yêu cầu đăng ký nhận được lưu riêng, bắt đầu ở `PENDING`.
 - Chỉ Admin được duyệt hoặc từ chối yêu cầu. Khi duyệt, backend kiểm tra lại yêu cầu đang chờ, ticket vẫn ở `ACCEPTED/OPEN`, chưa có người phụ trách và Agent còn hoạt động. Agent chỉ được xử lý khi phân công đã được lưu.
 - Nếu ticket đã được phân công qua thao tác khác, hệ thống xử lý các yêu cầu đang chờ để tránh phân công xung đột.
+- Claim ticket không tồn tại hoặc ngoài phạm vi đọc của Agent trả `404`. Nếu Agent đọc được ticket lúc yêu cầu được tiếp nhận nhưng thua một phân công khác, hoặc chính Agent đã phụ trách, trả `409 ALREADY_ASSIGNED`. Claim `PENDING` bị lặp trả `409 CLAIM_ALREADY_PENDING`.
 
 ### 4.4. Admin phân công trực tiếp
 
@@ -237,7 +238,7 @@ Sự kiện quan trọng phải có người thực hiện, thời điểm, lo�
 - Phản hồi công khai và ghi chú nội bộ.
 - Bắt đầu SLA, phản hồi đầu tiên, tạm dừng và tiếp tục SLA, xử lý xong và đóng ticket.
 
-Customer chỉ được xem các sự kiện được phép hiển thị trong lịch sử ticket. Nhật ký kiểm toán đầy đủ dành cho người có quyền quản trị.
+Customer chỉ được xem các sự kiện được phép hiển thị trong lịch sử ticket. Nhật ký kiểm toán đầy đủ dành cho người có quyền quản trị. Sự kiện phân công và vi phạm SLA là `STAFF_ONLY`. Customer vẫn xem `status`, `breachedAt` và `completedAt` trong `sla` của chi tiết ticket.
 
 ## 7. Quy tắc SLA và thông báo
 
@@ -247,6 +248,7 @@ Customer chỉ được xem các sự kiện được phép hiển thị trong l
 - First Response SLA ghi nhận phản hồi công khai hợp lệ đầu tiên của Agent đang phụ trách. Lời nhắn khi chuyển sang chờ có thể là phản hồi đầu tiên. Nếu lời nhắn gửi sau hạn, ghi nhận phản hồi trễ. Nếu đã có phản hồi đầu tiên, giữ nguyên thời điểm cũ.
 - Chỉ Resolution SLA tạm dừng ở `WAITING_FOR_CUSTOMER`. SLA này tiếp tục khi ticket trở về `IN_PROGRESS` và hoàn tất ở `RESOLVED`. Hoàn tất đúng hạn hoặc trước hạn là `MET`. Hoàn tất trễ vẫn giữ `BREACHED` và lưu thời điểm hoàn tất.
 - Customer nhận thông báo trong ứng dụng khi Admin chấp nhận hoặc từ chối, khi Agent yêu cầu bổ sung thông tin và khi Admin đóng ticket. Điều chỉnh Priority/SLA được giải thích trong thông báo chấp nhận. Thông báo hoàn tất được gửi ở `CLOSED`. Email nằm ngoài MVP.
+- Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định.
 - Thông báo chỉ đến người nhận có quyền. Lưu thông báo bắt buộc cùng cập nhật nghiệp vụ và lịch sử liên quan trong một giao dịch.
 
 ## 8. Quy tắc xử lý lỗi
@@ -281,4 +283,4 @@ Hệ thống chỉ trả thành công sau khi thao tác nghiệp vụ đã đư�
 - [Phạm vi dự án](01-project-scope.md)
 - [Quy trình và SLA](03-workflow-and-sla.md)
 - [Mô hình dữ liệu](04-data-model.md)
-- Thiết kế API (`docs/05-api-design.md`, dự kiến)
+- [Thiết kế REST API](05-api-design.md)

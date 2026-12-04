@@ -90,6 +90,8 @@ Khi chấp nhận, hệ thống chuyển ticket sang `ACCEPTED` và khởi tạo
 
 Admin có thể phân công trực tiếp theo cùng điều kiện về ticket và Agent. Chỉ một phân công ban đầu được phép thành công khi có thao tác đồng thời. Các yêu cầu đăng ký đang chờ không còn đủ điều kiện chuyển sang `CANCELLED`.
 
+Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định.
+
 ### 4. Xử lý, phản hồi và đóng ticket
 
 Agent được giao xử lý theo các chuyển trạng thái hợp lệ. Phản hồi công khai hiển thị cho người yêu cầu. Ghi chú nội bộ chỉ hiển thị cho nhân viên có quyền. Dòng thời gian lưu các quyết định xét duyệt, phân công, thay đổi trạng thái, trao đổi và sự kiện SLA.
@@ -152,7 +154,7 @@ Với cả hai SLA, hoàn tất trước hoặc đúng hạn là `MET`. Khi đã
 
 ### Mốc mặc định theo Priority
 
-Mỗi Priority được hỗ trợ có một cặp mốc mặc định do công ty cấu hình. Backend tính các mức đề xuất từ mốc mặc định, làm tròn đến phút nguyên với tối thiểu một phút. Giá trị dùng để tính SLA là số phút được Admin xác nhận và lưu trên ticket. Thay đổi chính sách về sau không tự đổi số phút của ticket đã chấp nhận.
+Mỗi Priority được hỗ trợ có một cặp mốc mặc định do công ty cấu hình. Backend tính các mức đề xuất từ mốc mặc định, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Giá trị dùng để tính SLA là số phút được Admin xác nhận và lưu trên ticket. Thay đổi chính sách về sau không tự đổi số phút của ticket đã chấp nhận.
 
 | Priority | Mốc phản hồi đầu tiên | Mốc xử lý xong |
 | -------- | --------------------: | -------------: |
@@ -312,6 +314,15 @@ Khóa ngoại bảo đảm bản ghi tham chiếu tồn tại. Dịch vụ nghi�
 - Trình tạo quy trình động hoặc bộ máy phân quyền có thể cấu hình.
 
 ## Lộ trình phát triển
+
+### Hai mốc triển khai
+
+C01–C40 là số thứ tự commit dự kiến.
+
+- **Mốc demo (C01–C30):** đăng nhập, tạo và đọc ticket, xét duyệt, claim, phân công, trao đổi, hai SLA, quy trình xử lý, timeline, thông báo, giao diện ba vai trò và CI.
+- **Mốc hoàn thiện (C31–C40):** OpenAPI và Swagger UI, quản trị kèm audit, báo cáo, dashboard, E2E trên trình duyệt và CD.
+
+Cả hai mốc thuộc phạm vi dự án. Chỉ coi MVP hoàn tất sau khi xong mốc hoàn thiện và đối chiếu tiêu chí nghiệm thu.
 
 ### 1. Yêu cầu và nền tảng
 

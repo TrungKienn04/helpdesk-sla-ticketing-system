@@ -92,7 +92,7 @@ Các thao tác của Admin phải tuân theo quy trình và được ghi nhận 
 
 1. Customer đăng nhập, nhập mã dự án cần bảo trì hoặc sửa lỗi và chọn mức độ ưu tiên (Priority).
 2. Hệ thống hiển thị hai thời lượng mặc định do công ty quy định cho mức đó: thời hạn phản hồi đầu tiên (First Response SLA) và thời hạn xử lý xong (Resolution SLA).
-3. Với mỗi mốc, Customer chọn một trong năm mức `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tính các lựa chọn từ mốc mặc định của Priority, làm tròn đến phút nguyên với tối thiểu một phút, rồi kiểm tra giá trị được gửi. Hai mốc được chọn độc lập.
+3. Với mỗi mốc, Customer chọn một trong năm mức `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tính các lựa chọn từ mốc mặc định của Priority, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`, rồi kiểm tra giá trị được gửi. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Hai mốc được chọn độc lập.
 
 Khi Customer gửi yêu cầu hợp lệ:
 
@@ -170,6 +170,7 @@ Hoàn tất trước hoặc đúng thời hạn là đạt (`MET`). Quá hạn l
 ### 4.7. Thông báo và lịch sử
 
 - Thông báo trong ứng dụng khi Admin chấp nhận, từ chối hoặc đóng ticket, và khi Agent yêu cầu Customer bổ sung thông tin. Nếu Priority hoặc SLA được điều chỉnh, nêu giá trị thay đổi và lý do trong thông báo chấp nhận.
+- Agent nhận thông báo khi được phân công hoặc khi yêu cầu đăng ký nhận bị Admin từ chối. Claim bị hủy do phân công không tạo thông báo. Phân công hoặc duyệt claim chỉ tạo một thông báo `TICKET_ASSIGNED`.
 - Ở `RESOLVED`, Customer xem kết quả công khai trên ticket. Thông báo hoàn tất được gửi khi Admin chuyển sang `CLOSED`, kèm đường dẫn đến ticket để xem kết quả.
 - Lưu lịch sử quyết định, điều chỉnh, phân công, chuyển trạng thái và các sự kiện SLA quan trọng.
 - Phân biệt nội dung công khai và ghi chú nội bộ theo quyền xem.

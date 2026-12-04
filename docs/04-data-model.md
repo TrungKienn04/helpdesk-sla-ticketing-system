@@ -181,7 +181,7 @@ Lưu cặp mốc mặc định do công ty quy định cho từng Priority đư�
 
 - Hai mốc thời gian là số nguyên dương và phải nằm trong phạm vi nghiệp vụ cho phép.
 - Chỉ Admin được tạo, cập nhật, kích hoạt hoặc vô hiệu hóa chính sách.
-- Mỗi Priority được hỗ trợ có đúng một cặp mốc mặc định đang hoạt động. Với mỗi mốc, backend tính các lựa chọn `−20%`, `−10%`, mặc định, `+10%`, `+20%`, làm tròn đến phút nguyên với tối thiểu một phút. Backend kiểm tra hai giá trị đề xuất độc lập.
+- Mỗi Priority được hỗ trợ có đúng một cặp mốc mặc định đang hoạt động. Với mỗi mốc, backend tính các lựa chọn `−20%`, `−10%`, mặc định, `+10%`, `+20%`, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Backend kiểm tra hai giá trị đề xuất độc lập.
 - Vô hiệu hóa chính sách phải giữ bản ghi và các tham chiếu từ dữ liệu hiện có.
 - Ticket hiện có giữ số phút mục tiêu đã xác nhận, kể cả khi chính sách thay đổi hoặc bị vô hiệu hóa.
 
@@ -319,6 +319,7 @@ Lưu yêu cầu đăng ký nhận ticket `ACCEPTED/OPEN` chưa có người ph�
 - Yêu cầu đăng ký chỉ hợp lệ với ticket `ACCEPTED/OPEN` chưa có Agent phụ trách.
 - Chỉ Agent đang hoạt động được gửi yêu cầu.
 - Yêu cầu `PENDING` chưa phân công ticket và chưa cấp quyền xử lý.
+- Cơ sở dữ liệu bảo đảm tối đa một yêu cầu `PENDING` cho mỗi cặp (ticket, Agent) và vẫn giữ các bản ghi lịch sử. SQL và schema cụ thể được duyệt riêng ở bước schema và migration.
 - Chỉ Admin được duyệt hoặc từ chối yêu cầu đang chờ.
 - Khi duyệt, giao ticket cho Agent gửi yêu cầu, chuyển yêu cầu sang `APPROVED` và tạo lịch sử phân công trong cùng giao dịch.
 - Khi ticket đã được giao, yêu cầu đang chờ không được duyệt.
@@ -435,6 +436,11 @@ Theo dõi SLA của ticket được chấp nhận. Trong MVP, mỗi ticket đư�
 - Thời hạn SLA dùng đồng hồ 24/7. Hạn Resolution được kéo dài theo các khoảng tạm dừng đã kết thúc. Khi đang tạm dừng, đồng hồ không tiêu hao thời lượng mục tiêu.
 - Dịch vụ chỉ cho phép tạm dừng hoặc tiếp tục chu kỳ Resolution hiện tại.
 - `breached_at` giữ bằng chứng vi phạm SLA dù mục tiêu được hoàn thành sau đó. Hoàn thành trễ không xóa lịch sử vi phạm.
+- `due_at` là deadline. `breached_at` là thời điểm hệ thống lần đầu phát hiện và ghi nhận vi phạm. Giá trị đã ghi được giữ nguyên.
+- GET chỉ tính trạng thái SLA hiệu lực và không ghi dữ liệu.
+- Vi phạm được ghi tại thao tác đánh giá chu kỳ SLA tương ứng, trong cùng giao dịch: phản hồi công khai đủ điều kiện hoàn tất First Response (gồm lời nhắn khi chuyển sang chờ và tóm tắt khi resolve), chuyển sang `WAITING_FOR_CUSTOMER` (đánh giá Resolution trước khi mở khoảng pause) và resolve (hoàn tất Resolution).
+- Resolution có khoảng pause hợp lệ đang mở không phát sinh vi phạm chỉ vì đã qua `due_at` cũ. Nếu đã vi phạm trước khi pause, giữ `BREACHED` và bằng chứng vi phạm.
+- Resume đóng khoảng pause, gia hạn `due_at` theo thời lượng đã chờ và giữ `breached_at` đã có.
 
 **Lý do tách bảng**
 
@@ -521,6 +527,18 @@ Dịch vụ và kiểm thử phải dùng nhất quán enum hoặc danh sách gi
 - Quyền xem sự kiện độc lập với quyền xem tin nhắn. Bản ghi tin nhắn lưu nội dung chính thức, còn sự kiện ghi nhận việc thêm tin nhắn.
 - Giữ các trường cần truy vấn hoặc lọc thường xuyên trong mô hình quan hệ, thay vì chuyển chúng vào JSON sự kiện.
 
+**Mức hiển thị theo loại sự kiện**
+
+| `eventType` | `visibility` | Trường trả cho Customer sở hữu | Trường trả cho Agent được giao và Admin |
+| --- | --- | --- | --- |
+| `TICKET_CREATED`, `INTAKE_REJECTED`, `SLA_PAUSED`, `SLA_RESUMED` | `CUSTOMER_VISIBLE` | `id`, `eventType`, `createdAt` | Như Customer |
+| `INTAKE_ACCEPTED`, `INTAKE_ADJUSTED`, `TICKET_CLOSED` | `CUSTOMER_VISIBLE` | `id`, `eventType`, `createdAt`, thêm `beforeStatus`, `afterStatus` nếu có | Như Customer |
+| `STATUS_CHANGED`, `PUBLIC_REPLY_ADDED`, `TICKET_RESOLVED` | `CUSTOMER_VISIBLE` | `id`, `eventType`, `createdAt`, thêm `beforeStatus`, `afterStatus` nếu có và `relatedMessageId` của tin nhắn công khai | Như Customer |
+| `CLAIM_REQUESTED`, `CLAIM_APPROVED`, `CLAIM_REJECTED`, `CLAIM_CANCELLED`, `TICKET_ASSIGNED`, `SLA_BREACHED` | `STAFF_ONLY` | Không trả, không tính vào `total` | `id`, `eventType`, `createdAt` |
+| `INTERNAL_NOTE_ADDED` | `STAFF_ONLY` | Không trả, không tính vào `total` | `id`, `eventType`, `createdAt`, `relatedMessageId` |
+
+`PRIORITY_CHANGED` không phát trong MVP. API không trả thô `before_data`, `after_data`, `metadata` hoặc `actor_user_id`.
+
 **Lý do tách bảng**
 
 Ngoài các trường hiện tại, hệ thống cần lưu lịch sử thao tác quan trọng. Dòng thời gian riêng cho biết ai đã đổi gì, khi nào, cùng các giá trị trước và sau.
@@ -539,7 +557,7 @@ Lưu thông báo trong ứng dụng theo từng người dùng.
 | `event_type`        | Chuỗi được kiểm soát hoặc enum, bắt buộc | Nhóm thông báo.                                                                              |
 | `title`             | `VARCHAR(180)`, bắt buộc                 | Tiêu đề ngắn.                                                                                |
 | `body`              | `TEXT`, bắt buộc                         | Nội dung thông báo dùng để hiển thị.                                                         |
-| `payload`           | JSON, cho phép null                      | Chi tiết có cấu trúc để hiển thị, chẳng hạn đề xuất, giá trị chính thức và lý do điều chỉnh. |
+| `payload`           | JSON, cho phép null                      | Chi tiết có cấu trúc lưu nội bộ, chẳng hạn đề xuất, giá trị chính thức và lý do điều chỉnh. API không trả trường này. |
 | `read_at`           | `DATETIME(3)`, cho phép null             | Thời điểm người nhận đọc thông báo.                                                          |
 | `created_at`        | `DATETIME(3)`, bắt buộc                  | Thời điểm tạo thông báo.                                                                     |
 
@@ -549,11 +567,13 @@ Lưu thông báo trong ứng dụng theo từng người dùng.
 - Người dùng chỉ được đọc hoặc đánh dấu đã đọc thông báo của mình.
 - Tạo thông báo trong ứng dụng cho Customer khi Admin chấp nhận hoặc từ chối, khi Agent yêu cầu bổ sung thông tin và khi Admin đóng ticket.
 - Nếu Priority hoặc SLA thay đổi, thông báo nêu đề xuất gốc, giá trị chính thức, lý do và thời điểm quyết định. Hệ thống báo ngay cho Customer. Quy trình không yêu cầu Customer duyệt thêm.
-- Quyết định về yêu cầu đăng ký nhận và phân công ban đầu có thể tạo thông báo cho Agent liên quan.
+- Khi Admin từ chối claim, tạo một thông báo `CLAIM_REJECTED` cho Agent gửi yêu cầu. Nội dung là câu chung, không chép `decisionReason`, tiêu đề hoặc mô tả ticket. Agent xem lý do qua `GET /me/claim-requests` theo quyền.
+- Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Nội dung không chép tiêu đề hoặc mô tả ticket.
+- Claim bị `CANCELLED` do phân công không tạo thông báo.
 - Customer xem tóm tắt công khai ở `RESOLVED`. Thông báo hoàn tất được tạo ở `CLOSED` và dẫn đến ticket.
 - Khi quy trình yêu cầu chắc chắn có thông báo, việc tạo thông báo và ghi quyết định nghiệp vụ phải nằm trong cùng giao dịch.
 - Dữ liệu thông báo phục vụ hiển thị. Bản ghi xét duyệt, ticket và sự kiện là nguồn chính thức của trạng thái nghiệp vụ.
-- Thông báo chỉ có thể liên kết đến ticket mà người nhận được phép truy cập.
+- Thông báo chỉ có thể liên kết đến ticket mà người nhận được phép truy cập. Khi đọc, trả `ticketId = null` nếu lúc đó người nhận không còn quyền xem, và trả lại ID nếu quyền được khôi phục. Dữ liệu đã lưu giữ nguyên.
 
 **Lý do tách bảng**
 
@@ -835,10 +855,18 @@ Trong cùng một giao dịch:
 7. Hủy các yêu cầu cạnh tranh đang chờ nhưng không còn đủ điều kiện.
 8. Thêm bản ghi `ticket_assignment_history`.
 9. Thêm `CLAIM_APPROVED` và các sự kiện phân công tương ứng.
-10. Tạo thông báo liên quan trong ứng dụng.
+10. Tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được duyệt. Không tạo thông báo riêng cho claim được duyệt hoặc claim bị hủy.
 11. Commit giao dịch.
 
 Nếu thao tác khác đã phân công trước, trả lỗi xung đột và giữ nguyên phân công hiện tại.
+
+**Khi từ chối claim**, trong cùng một giao dịch:
+
+1. Khóa ticket và bản ghi đăng ký liên quan.
+2. Kiểm tra yêu cầu vẫn ở `PENDING`.
+3. Đặt yêu cầu thành `REJECTED`, ghi Admin, thời điểm và lý do nếu có.
+4. Thêm sự kiện `CLAIM_REJECTED` và thông báo `CLAIM_REJECTED` cho Agent gửi yêu cầu.
+5. Commit giao dịch.
 
 ### 8.6 Admin phân công trực tiếp
 
@@ -849,7 +877,7 @@ Trong cùng một giao dịch:
 3. Ghi phân công ban đầu vào `tickets.assigned_agent_id`.
 4. Hủy các yêu cầu đăng ký đang chờ đã mất điều kiện.
 5. Thêm bản ghi lịch sử phân công tương ứng.
-6. Tạo sự kiện ticket và các thông báo liên quan.
+6. Tạo sự kiện ticket và đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao.
 7. Commit giao dịch.
 
 ### 8.7 Agent chuyển ticket sang `WAITING_FOR_CUSTOMER`
@@ -913,6 +941,7 @@ Các chỉ mục dưới đây là điểm xuất phát. Khi triển khai, đố
 | `ticket_intake_reviews`     | Chỉ mục duy nhất trên `ticket_id`                                 | Bảo đảm một bản ghi xét duyệt và đề xuất cho mỗi ticket. |
 | `ticket_claim_requests`     | Chỉ mục trên `(ticket_id, status, requested_at)`                  | Lấy yêu cầu đăng ký nhận của một ticket.                 |
 | `ticket_claim_requests`     | Chỉ mục trên `(agent_id, status, requested_at)`                   | Lấy yêu cầu đăng ký nhận của một Agent.                  |
+| `ticket_claim_requests`     | Tối đa một yêu cầu `PENDING` cho mỗi `(ticket_id, agent_id)`      | Chặn claim chờ trùng và vẫn giữ lịch sử.                 |
 | `ticket_assignment_history` | Chỉ mục trên `(ticket_id, changed_at)`                            | Dựng lại lịch sử phân công.                              |
 | `ticket_messages`           | Chỉ mục trên `(ticket_id, created_at, id)`                        | Lấy trao đổi theo thứ tự thời gian.                      |
 | `ticket_sla_cycles`         | Duy nhất theo `(ticket_id, sla_type, cycle_number)`               | Ngăn trùng số thứ tự chu kỳ.                             |

@@ -28,7 +28,7 @@ Xem [kiểu dữ liệu dùng chung](#10-kiểu-dữ-liệu-dùng-chung-cho-fron
 - MVP dùng access token có thời hạn. Khi token hết hạn, người dùng đăng nhập lại. Key ký JWT chỉ ở backend.
 - Customer chỉ đọc ticket mình gửi, phản hồi công khai, sự kiện được phép và thông báo gửi cho mình. Agent đọc không đồng nghĩa có quyền xử lý. Admin có quyền quản trị trong phạm vi workflow.
 - Để áp dụng quyền đọc Agent cho demo, danh sách và chi tiết ticket bao gồm ticket được giao cho chính Agent và ticket `ACCEPTED/OPEN` chưa có người phụ trách để đăng ký nhận. Trước khi có phân công, Agent chỉ thấy dữ liệu cần để chọn việc, gồm tiêu đề, mô tả, Priority và trạng thái xử lý. Nội dung trao đổi và lịch sử của ticket chưa giao chỉ dành cho Customer sở hữu và Admin. Admin xem toàn bộ hàng đợi xét duyệt.
-- Backend kiểm tra quyền trên tài nguyên cha trước khi trả tin nhắn, sự kiện hoặc yêu cầu đăng ký. Claim phải thuộc đúng ticket trong URL. Customer ngoài phạm vi ticket và người dùng ngoài phạm vi thông báo nhận cùng `404` như tài nguyên không tồn tại.
+- Backend kiểm tra quyền trên tài nguyên cha trước khi trả tin nhắn, sự kiện hoặc yêu cầu đăng ký. Claim phải thuộc đúng ticket trong URL. Customer ngoài phạm vi ticket và người dùng ngoài phạm vi thông báo nhận cùng `404` như tài nguyên không tồn tại. Ticket không tồn tại hoặc ngoài phạm vi đọc của người gọi trả `404`, cho cả đọc và thao tác. Thấy được ticket nhưng thiếu quyền thao tác trả `403`. Sai vai trò của endpoint bị chặn `403` trước khi tra tài nguyên.
 - Trả dữ liệu theo danh sách trường công khai cho từng vai trò. API Customer loại bỏ ghi chú `INTERNAL`, sự kiện `STAFF_ONLY`, dữ liệu kiểm toán và metadata nội bộ. Nội dung sự kiện trả qua projection do server xác định, kể cả khi sự kiện được phép hiển thị.
 
 ## 3. Hợp đồng lỗi
@@ -80,7 +80,7 @@ Ví dụ trả lỗi khi mã dự án không có trong phạm vi của Customer 
 }
 ```
 
-- Backend tính trước năm lựa chọn `−20%`, `−10%`, `0%`, `+10%` và `+20%` riêng cho mỗi mốc từ policy đang hoạt động của Priority. Làm tròn đến phút nguyên, tối thiểu một phút. Khi nhận ticket, kiểm tra số phút thực tế theo tập lựa chọn hiện hành. Nếu cấu hình đổi khiến giá trị trên form không còn hợp lệ, trả `SLA_OPTION_INVALID` để giao diện tải lại lựa chọn.
+- Backend tính trước năm lựa chọn `−20%`, `−10%`, `0%`, `+10%` và `+20%` riêng cho mỗi mốc từ policy đang hoạt động của Priority. Giá trị được làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Khi nhận ticket, kiểm tra số phút thực tế theo tập lựa chọn hiện hành. Nếu cấu hình đổi khiến giá trị trên form không còn hợp lệ, trả `SLA_OPTION_INVALID` để giao diện tải lại lựa chọn.
 - Tạo ticket tra theo `projects.code` và `projects.customer_id` của Customer đã xác thực. Dự án phải đã bàn giao, có chính sách hỗ trợ đang hoạt động và còn hạn nếu chính sách quy định số ngày bảo hành tính từ lúc bàn giao. Sau khi kiểm tra mới lưu `projects.id` vào `tickets.project_id`. Admin đánh giá nội dung sự cố ở bước xét duyệt.
 - Ticket mới, bản ghi đề xuất `ticket_intake_reviews` và sự kiện `TICKET_CREATED` được ghi trong cùng giao dịch. `intakeStatus` là `PENDING_REVIEW`. `processingStatus`, `priority` chính thức, `assignedAgentId`, `acceptedAt` và hai mốc chính thức chưa có giá trị. Chưa tạo chu kỳ SLA.
 - Phần chung của ticket gồm `id, subject, intakeStatus, processingStatus, priority, createdAt, updatedAt`. Phần chi tiết theo quyền có thể gồm `description`, thông tin dự án được công bố, `acceptedAt`, `review` và `sla`. `review` gồm Priority và số phút đề xuất, giá trị chính thức, thời điểm quyết định, lý do điều chỉnh hoặc từ chối. Admin có thêm thông tin người xét duyệt và người phụ trách dành cho vận hành.
@@ -102,8 +102,8 @@ Ví dụ trả lỗi khi mã dự án không có trong phạm vi của Customer 
 - **Chấp nhận.** Chỉ từ `PENDING_REVIEW`. Admin chọn `PROPOSED` hoặc `DEFAULT` cho `slaDecision`. Với `PROPOSED`, đề xuất được giữ nếu Priority không đổi và các giá trị vẫn hợp lệ. Nếu chọn `DEFAULT`, đổi Priority hoặc đề xuất hết hợp lệ, server dùng cặp mốc mặc định hiện hành của Priority cuối cùng. Nếu giá trị cuối khác đề xuất, yêu cầu `adjustmentReason`. Thiếu lý do trả `422` và giữ nguyên trạng thái. API trả giá trị thực tế đã áp dụng để giao diện hiển thị đúng.
 - Cùng giao dịch chấp nhận, lưu Priority và thời lượng chính thức, `acceptedAt`, trạng thái `ACCEPTED/OPEN`, quyết định, sự kiện và thông báo cho Customer. Tạo hai chu kỳ `FIRST_RESPONSE` và `RESOLUTION` với cùng thời điểm bắt đầu. Hai SLA chạy từ lúc chấp nhận, kể cả khi chưa phân công.
 - **Từ chối.** Chỉ từ `PENDING_REVIEW`. Lưu lý do, người duyệt, thời điểm, sự kiện và thông báo Customer cùng giao dịch. Ticket vẫn truy cập được theo quyền, giữ `processingStatus = null` và không tạo chu kỳ SLA.
-- **Đăng ký và phân công.** Chỉ ticket `ACCEPTED/OPEN` chưa có người phụ trách. Agent đang hoạt động chỉ có một claim `PENDING` trên cùng một ticket tại một thời điểm. Xử lý yêu cầu lặp lại trả `CLAIM_ALREADY_PENDING`. Claim đang chờ không cấp quyền xử lý.
-- **Duyệt claim hoặc giao trực tiếp.** Kiểm tra lại quyền, trạng thái, Agent hoạt động và ticket chưa có người phụ trách trong giao dịch. Khi có thao tác thắng trước, thao tác cạnh tranh trả `409`. Cùng giao dịch, ghi phân công ban đầu, lịch sử, sự kiện và chuyển các claim đang chờ còn lại sang `CANCELLED`. Duyệt claim đặt claim được chọn thành `APPROVED` trước khi hủy các claim cạnh tranh. Agent theo dõi kết quả qua danh sách yêu cầu của mình.
+- **Đăng ký và phân công.** Chỉ ticket `ACCEPTED/OPEN` chưa có người phụ trách. Agent đang hoạt động chỉ có một claim `PENDING` trên cùng một ticket tại một thời điểm. Xử lý yêu cầu lặp lại trả `CLAIM_ALREADY_PENDING`. Claim đang chờ không cấp quyền xử lý. Phạm vi đọc của Agent được xác định khi server tiếp nhận yêu cầu. Ticket không tồn tại hoặc ngoài phạm vi trả `404`. Ticket trong phạm vi lúc tiếp nhận nhưng được yêu cầu khác phân công trước, hoặc chính Agent đã phụ trách, trả `409 ALREADY_ASSIGNED`. Các điều kiện có thể đổi được kiểm lại trong giao dịch bằng khóa hoặc cập nhật có điều kiện. Lần kiểm khi tiếp nhận không đủ để cho phép ghi.
+- **Duyệt claim hoặc giao trực tiếp.** Kiểm tra lại quyền, trạng thái, Agent hoạt động và ticket chưa có người phụ trách trong giao dịch. Khi có thao tác thắng trước, thao tác cạnh tranh trả `409`. Cùng giao dịch, ghi phân công ban đầu, lịch sử, sự kiện và chuyển các claim đang chờ còn lại sang `CANCELLED`. Duyệt claim đặt claim được chọn thành `APPROVED` trước khi hủy các claim cạnh tranh. Agent theo dõi kết quả qua danh sách yêu cầu của mình. Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định.
 - Đọc chi tiết ticket sau quyết định qua `GET /tickets/{ticketId}`. MVP không có API đổi hoặc bỏ phân công, sửa mốc đã xác nhận hay xét duyệt lại.
 
 Bản ghi claim trả `id, ticketId, agentId, status, requestedAt, reviewedAt, decisionReason` theo quyền. Phân công trực tiếp trả `ticketId, assignedAgentId, assignedAt`. Duyệt claim trả `claim` và `assignment` theo hai cấu trúc tương ứng.
@@ -122,7 +122,7 @@ Bản ghi claim trả `id, ticketId, agentId, status, requestedAt, reviewedAt, d
 | `POST /tickets/{ticketId}/internal-notes`    | Agent đang phụ trách hoặc Admin                                   | `{ body }`                        | `201`. Ghi chú nội bộ.                                           |
 | `GET /tickets/{ticketId}/events`             | Người có quyền xem lịch sử                                        | Phân trang                        | `200`. Sự kiện theo `createdAt, id` tăng dần, đã lọc theo quyền. |
 
-Trong hợp đồng MVP, dùng endpoint tin nhắn và ghi chú khi ticket đã `ACCEPTED` và còn mở, ở `OPEN`, `IN_PROGRESS` hoặc `WAITING_FOR_CUSTOMER`. Customer gửi thêm thông tin khi đang chờ qua endpoint tin nhắn. Chỉ Agent đang phụ trách gọi `resume` để tiếp tục xử lý. Ticket `RESOLVED` và `CLOSED` giữ nội dung trao đổi ở chế độ xem lịch sử. Endpoint chuyên biệt quyết định mức hiển thị của tin nhắn.
+Trong hợp đồng MVP, dùng endpoint tin nhắn và ghi chú khi ticket đã `ACCEPTED` và còn mở, ở `OPEN`, `IN_PROGRESS` hoặc `WAITING_FOR_CUSTOMER`. Customer gửi thêm thông tin khi đang chờ qua endpoint tin nhắn. Chỉ Agent đang phụ trách gọi `resume` để tiếp tục xử lý. Ticket `RESOLVED` và `CLOSED` giữ nội dung trao đổi ở chế độ xem lịch sử. Endpoint chuyên biệt quyết định mức hiển thị của tin nhắn. Admin được gửi phản hồi công khai trên ticket `ACCEPTED` ở `OPEN`, `IN_PROGRESS` hoặc `WAITING_FOR_CUSTOMER`. Phản hồi này không hoàn tất First Response.
 
 - **Chờ Customer.** Trong cùng giao dịch, kiểm tra Agent đang phụ trách, lưu `message` công khai, đổi trạng thái, mở khoảng tạm dừng Resolution, ghi sự kiện và thông báo cho Customer. Nếu đây là phản hồi hợp lệ đầu tiên của Agent đang phụ trách, ghi nhận First Response trong cùng giao dịch. Chu kỳ First Response chưa hoàn tất tiếp tục chạy và phản hồi sau không ghi đè lần đầu.
 - **Tiếp tục.** Đóng khoảng tạm dừng đang mở, gia hạn Resolution theo thời lượng đã chờ và giữ thông tin vi phạm trước đó. Ghi chuyển trạng thái cùng sự kiện.
@@ -140,9 +140,11 @@ Các thao tác chuyển trạng thái trả `data: { ticketId, processingStatus,
 | `GET /notifications`                       | Đã xác thực | Danh sách của chính người dùng. Hỗ trợ `unreadOnly` và phân trang, mới nhất trước. |
 | `PUT /notifications/{notificationId}/read` | Người nhận  | Body trống → `200`. Lần gọi đầu ghi `readAt`. Gọi lại giữ nguyên giá trị đã ghi.   |
 
-Thông báo trả `id, eventType, title, body, ticketId, readAt, createdAt` và chi tiết được phép xem nếu có. Giao diện dùng `ticketId` để mở chi tiết. Backend lọc quyền trước khi gửi liên kết hay nội dung ticket. Chỉ mục đọc theo người nhận hỗ trợ truy vấn danh sách và chưa đọc.
+Thông báo trả `id, eventType, title, body, ticketId, readAt, createdAt`. Giao diện dùng `ticketId` để mở chi tiết. Backend lọc quyền trước khi gửi liên kết hay nội dung ticket. Chỉ mục đọc theo người nhận hỗ trợ truy vấn danh sách và chưa đọc. Khi người nhận không còn quyền xem ticket, trả `ticketId = null`. ID được trả lại nếu quyền được khôi phục, dữ liệu đã lưu giữ nguyên.
 
-Thông báo bắt buộc cho Customer gồm chấp nhận, từ chối, cần bổ sung và hoàn tất khi đóng. Thông báo chấp nhận ghi giá trị chính thức, kèm giá trị đề xuất và lý do nếu có điều chỉnh. Thông báo từ chối ghi lý do. Bước `RESOLVED` cho phép xem tóm tắt trên ticket, còn thông báo hoàn tất được tạo ở `CLOSED`.
+Thông báo bắt buộc cho Customer gồm chấp nhận, từ chối, cần bổ sung và hoàn tất khi đóng. Thông báo chấp nhận ghi giá trị chính thức. Khi có điều chỉnh, `body` nêu giá trị đề xuất, giá trị chính thức và lý do. `payload` chỉ dùng nội bộ. Thông báo từ chối ghi lý do. Bước `RESOLVED` cho phép xem tóm tắt trên ticket, còn thông báo hoàn tất được tạo ở `CLOSED`.
+
+Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định. Thông báo từ chối claim dùng `eventType` `CLAIM_REJECTED` với câu chung, không chép `decisionReason`, tiêu đề hoặc mô tả ticket. Agent xem lý do qua `GET /me/claim-requests`. Thông báo `TICKET_ASSIGNED` cũng không chép tiêu đề hoặc mô tả ticket.
 
 ## 8. Quản trị dữ liệu và báo cáo
 
@@ -175,7 +177,7 @@ Các endpoint dưới đây thuộc hợp đồng quản trị cơ bản. Dữ l
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Gửi ticket                    | `tickets`, `ticket_intake_reviews`, `ticket_events`.                                                                                                                                   |
 | Chấp nhận hoặc từ chối        | `tickets`, `ticket_intake_reviews`, `ticket_events`, `user_notifications`. Chấp nhận tạo thêm hai chu kỳ `ticket_sla_cycles`.                                                          |
-| Tạo, duyệt hoặc từ chối claim | `ticket_claim_requests` và `ticket_events`. Duyệt thành công ghi thêm `tickets`, `ticket_assignment_history` và hủy claim cạnh tranh. Phân công trực tiếp dùng cùng quy tắc giao việc. |
+| Tạo, duyệt hoặc từ chối claim | `ticket_claim_requests` và `ticket_events`. Từ chối ghi thêm `user_notifications`. Duyệt thành công ghi thêm `tickets`, `ticket_assignment_history`, `user_notifications` và hủy claim cạnh tranh. Phân công trực tiếp dùng cùng quy tắc giao việc, gồm `user_notifications`. |
 | Phản hồi hoặc chuyển sang chờ | `ticket_messages`, `ticket_events` và First Response nếu đủ điều kiện. Khi chuyển sang chờ, ghi thêm trạng thái ticket, khoảng tạm dừng Resolution và thông báo yêu cầu bổ sung.       |
 | Tiếp tục hoặc xử lý xong      | `tickets`, `ticket_events`, `ticket_sla_cycles`. Tiếp tục đóng khoảng tạm dừng. Xử lý xong lưu thêm tóm tắt công khai.                                                                 |
 | Đóng ticket                   | `tickets`, `ticket_events`, `user_notifications`.                                                                                                                                      |
@@ -186,6 +188,15 @@ Kiểm tra lại điều kiện trong giao dịch bằng khóa hoặc cập nh�
 2. **Hoàn tất.** Customer gửi đề xuất. Admin chấp nhận và phân công. Agent bắt đầu, chuyển sang chờ bằng lời nhắn công khai, nhận thông tin, tiếp tục và ghi tóm tắt để `RESOLVED`. Customer xem tóm tắt. Admin đóng `CLOSED` và Customer nhận thông báo hoàn tất.
 
 Các ca kiểm thử ưu tiên gồm mã dự án sai hoặc của Customer khác, đọc trái quyền, Agent chưa được giao, hai phân công cạnh tranh, quyền đóng, tạm dừng Resolution, phản hồi đầu không bị ghi đè, thời điểm hoàn thành trước/đúng/sau hạn và rollback khi ghi thông báo bắt buộc thất bại.
+
+Ca kiểm thử cho claim, thông báo và timeline:
+
+- Agent B đăng ký nhận ticket đã giao Agent A, đang chờ duyệt, đã bị từ chối hoặc ID không tồn tại: nhận `404`, không sinh claim hay sự kiện.
+- Cạnh tranh: giao dịch kiểm thử giữ khóa ticket, gửi claim của Agent B, rồi giao ticket cho Agent A và commit. Agent B nhận `409 ALREADY_ASSIGNED`. Claim gửi sau đó nhận `404`.
+- Claim lặp, tuần tự và đồng thời: đúng một yêu cầu `PENDING`, yêu cầu còn lại nhận `409 CLAIM_ALREADY_PENDING`.
+- Từ chối claim tạo đúng một thông báo. Nếu ghi thông báo thất bại, claim vẫn `PENDING`. Sau khi ticket được giao cho Agent khác, thông báo trả `ticketId = null`.
+- Duyệt claim hoặc giao trực tiếp tạo đúng một thông báo cho Agent được giao, không tạo thông báo cho claim bị hủy hoặc cho Customer.
+- Timeline của Customer không có `TICKET_ASSIGNED` và `SLA_BREACHED`, kể cả trong `total`. Kết quả SLA vẫn có trong `sla` của chi tiết ticket.
 
 ## 10. Kiểu dữ liệu dùng chung cho frontend
 
@@ -408,7 +419,7 @@ type AuditLog = {
 - `pausedAt` chỉ xuất hiện trên Resolution khi còn khoảng tạm dừng mở, kể cả khi kết quả vi phạm đã được ghi trước khi chờ. Khi đã quá hạn nhưng chưa hoàn thành, `completedAt` vẫn là `null`.
 - `TransitionResult.messageId` xuất hiện khi thao tác tạo lời nhắn công khai. `sla` xuất hiện khi thao tác có ghi nhận hoặc cập nhật SLA. Để đọc nội dung và lịch sử đầy đủ, frontend gọi endpoint tương ứng.
 - Với báo cáo, mọi nhóm trạng thái được khai báo đều có giá trị, dùng `0` khi chưa có bản ghi. `total` đếm tất cả ticket trong phạm vi được phép. Ticket chưa có trạng thái xử lý chỉ được đếm ở nhóm xét duyệt. Các nhóm trong `SlaReport` chỉ tính đạt hoặc đã vi phạm, kể cả khi còn dang dở.
-- Mã sự kiện của timeline và thông báo là chuỗi do backend quản lý. Nội dung hiển thị của thông báo lấy từ `title` và `body`. API chỉ trả ô trạng thái trong sự kiện nếu dữ liệu đó được phép công bố. API kiểm toán dùng bản tóm tắt trên danh sách, không trả JSON kiểm toán thô.
+- Mã sự kiện của timeline và thông báo là chuỗi do backend quản lý. Nội dung hiển thị của thông báo lấy từ `title` và `body`. API chỉ trả ô trạng thái trong sự kiện nếu dữ liệu đó được phép công bố. API kiểm toán dùng bản tóm tắt trên danh sách, không trả JSON kiểm toán thô. Sự kiện phân công và vi phạm SLA là `STAFF_ONLY`. Customer vẫn xem `status`, `breachedAt` và `completedAt` trong `sla` của chi tiết ticket.
 
 ## 11. Tham chiếu request và response theo endpoint
 
@@ -639,7 +650,7 @@ Content-Type: application/json
 | Query       | —                                                                |
 | Body        | Trống.                                                           |
 | Thành công  | `201` với `Success<Claim>` ở PENDING.                            |
-| Lỗi chính   | 409 STATE_CONFLICT, ALREADY_ASSIGNED hoặc CLAIM_ALREADY_PENDING. |
+| Lỗi chính   | 404 NOT_FOUND nếu ticket không tồn tại hoặc ngoài phạm vi đọc. 409 ALREADY_ASSIGNED nếu thua phân công cạnh tranh hoặc chính Agent đã phụ trách. 409 CLAIM_ALREADY_PENDING nếu claim đang chờ bị lặp. |
 
 ```http
 POST /api/v1/tickets/104/claim-requests
@@ -692,6 +703,8 @@ Authorization: Bearer <accessToken>
 | Thành công  | `200` với `Success<ClaimApproval>`.                                                                      |
 | Lỗi chính   | 404 NOT_FOUND nếu claim không thuộc ticket, 409 STATE_CONFLICT hoặc ALREADY_ASSIGNED, 422 INVALID_AGENT. |
 
+**Thông báo** Đúng một `TICKET_ASSIGNED` cho Agent được giao, ghi cùng giao dịch. Claim bị hủy không tạo thông báo.
+
 ```http
 POST /api/v1/tickets/104/claim-requests/301/approve
 Authorization: Bearer <accessToken>
@@ -708,6 +721,8 @@ Authorization: Bearer <accessToken>
 | Body        | `decisionReason?: string`. Có thể bỏ cả body hoặc gửi `{}` nếu không cung cấp lý do.    |
 | Thành công  | `200` với `Success<Claim>` ở REJECTED.                                                  |
 | Lỗi chính   | 404 NOT_FOUND nếu claim không thuộc ticket, 409 STATE_CONFLICT nếu claim không còn chờ. |
+
+**Thông báo** Một `CLAIM_REJECTED` cho Agent gửi yêu cầu, dùng câu chung, ghi cùng giao dịch.
 
 ```http
 POST /api/v1/tickets/104/claim-requests/301/reject
@@ -730,6 +745,8 @@ Content-Type: application/json
 | Body        | `agentId: Id` bắt buộc, `reason?: string`.                   |
 | Thành công  | `201` với `Success<Assignment>`.                             |
 | Lỗi chính   | 409 STATE_CONFLICT hoặc ALREADY_ASSIGNED, 422 INVALID_AGENT. |
+
+**Thông báo** Đúng một `TICKET_ASSIGNED` cho Agent được giao, ghi cùng giao dịch. Claim bị hủy không tạo thông báo.
 
 ```http
 POST /api/v1/tickets/104/assignment
@@ -754,7 +771,7 @@ Content-Type: application/json
 | Query       | —                                                                              |
 | Body        | Trống.                                                                         |
 | Thành công  | `200` với `Success<TransitionResult>` ở IN_PROGRESS.                           |
-| Lỗi chính   | 403 FORBIDDEN nếu không phụ trách, 409 STATE_CONFLICT nếu ticket không ở OPEN. |
+| Lỗi chính   | 403 FORBIDDEN nếu sai vai trò, hoặc thấy ticket nhưng không phụ trách. 404 NOT_FOUND nếu ngoài phạm vi đọc. 409 STATE_CONFLICT nếu ticket không ở OPEN. |
 
 ```http
 POST /api/v1/tickets/104/start
@@ -771,7 +788,7 @@ Authorization: Bearer <accessToken>
 | Query       | —                                                                                                                                  |
 | Body        | `message: string` bắt buộc, tối đa 4.000 ký tự. Dùng chính trường này để lưu lời nhắn công khai trong giao dịch chuyển trạng thái. |
 | Thành công  | `200` với `Success<TransitionResult>` ở WAITING_FOR_CUSTOMER, có messageId và SLA đã cập nhật.                                     |
-| Lỗi chính   | 403 FORBIDDEN, 409 STATE_CONFLICT, 422 VALIDATION_ERROR nếu thiếu lời nhắn.                                                        |
+| Lỗi chính   | 403 FORBIDDEN nếu sai vai trò, hoặc thấy ticket nhưng không phụ trách. 404 NOT_FOUND nếu ngoài phạm vi đọc. 409 STATE_CONFLICT. 422 VALIDATION_ERROR nếu thiếu lời nhắn. |
 
 ```http
 POST /api/v1/tickets/104/wait-for-customer
@@ -793,7 +810,7 @@ Content-Type: application/json
 | Query       | —                                                                        |
 | Body        | Trống.                                                                   |
 | Thành công  | `200` với `Success<TransitionResult>` ở IN_PROGRESS, có SLA đã cập nhật. |
-| Lỗi chính   | 403 FORBIDDEN, 409 STATE_CONFLICT nếu không ở WAITING_FOR_CUSTOMER.      |
+| Lỗi chính   | 403 FORBIDDEN nếu sai vai trò, hoặc thấy ticket nhưng không phụ trách. 404 NOT_FOUND nếu ngoài phạm vi đọc. 409 STATE_CONFLICT nếu không ở WAITING_FOR_CUSTOMER. |
 
 ```http
 POST /api/v1/tickets/104/resume
@@ -810,7 +827,7 @@ Authorization: Bearer <accessToken>
 | Query       | —                                                                              |
 | Body        | `summary: string` bắt buộc, tối đa 4.000 ký tự.                                |
 | Thành công  | `200` với `Success<TransitionResult>` ở RESOLVED, có messageId và kết quả SLA. |
-| Lỗi chính   | 403 FORBIDDEN, 409 STATE_CONFLICT, 422 VALIDATION_ERROR nếu thiếu tóm tắt.     |
+| Lỗi chính   | 403 FORBIDDEN nếu sai vai trò, hoặc thấy ticket nhưng không phụ trách. 404 NOT_FOUND nếu ngoài phạm vi đọc. 409 STATE_CONFLICT. 422 VALIDATION_ERROR nếu thiếu tóm tắt. |
 
 ```http
 POST /api/v1/tickets/104/resolve
@@ -832,7 +849,7 @@ Content-Type: application/json
 | Query       | —                                                                                                    |
 | Body        | Trống.                                                                                               |
 | Thành công  | `200` với `Success<TransitionResult>` ở CLOSED.                                                      |
-| Lỗi chính   | 403 FORBIDDEN nếu không phải Admin, 409 STATE_CONFLICT nếu chưa RESOLVED hoặc chưa có tóm tắt xử lý. |
+| Lỗi chính   | 403 FORBIDDEN nếu không phải Admin. 404 NOT_FOUND nếu ticket không tồn tại. 409 STATE_CONFLICT nếu chưa RESOLVED hoặc chưa có tóm tắt xử lý. |
 
 ```http
 POST /api/v1/tickets/104/close
@@ -866,7 +883,7 @@ Authorization: Bearer <accessToken>
 | Query       | —                                                                                  |
 | Body        | `body: string` bắt buộc, tối đa 4.000 ký tự.                                       |
 | Thành công  | `201` với `Success<Message>` với visibility PUBLIC.                                |
-| Lỗi chính   | 403 FORBIDDEN, 409 STATE_CONFLICT nếu ticket không ở trạng thái cho phép trao đổi. |
+| Lỗi chính   | 403 FORBIDDEN nếu sai vai trò, hoặc thấy ticket nhưng thiếu quyền ghi. 404 NOT_FOUND nếu ticket không tồn tại hoặc ngoài phạm vi đọc. 409 STATE_CONFLICT nếu ticket không ở trạng thái cho phép trao đổi. |
 
 ```http
 POST /api/v1/tickets/104/messages
@@ -888,7 +905,7 @@ Content-Type: application/json
 | Query       | —                                                                                  |
 | Body        | `body: string` bắt buộc, tối đa 4.000 ký tự.                                       |
 | Thành công  | `201` với `Success<Message>` với visibility INTERNAL.                              |
-| Lỗi chính   | 403 FORBIDDEN, 409 STATE_CONFLICT nếu ticket không ở trạng thái cho phép trao đổi. |
+| Lỗi chính   | 403 FORBIDDEN nếu sai vai trò, hoặc thấy ticket nhưng thiếu quyền ghi. 404 NOT_FOUND nếu ticket không tồn tại hoặc ngoài phạm vi đọc. 409 STATE_CONFLICT nếu ticket không ở trạng thái cho phép trao đổi. |
 
 ```http
 POST /api/v1/tickets/104/internal-notes
