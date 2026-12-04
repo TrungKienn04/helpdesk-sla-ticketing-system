@@ -19,3 +19,14 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Environment files
+.env.*
+!.env.example
+
+# Generated and test outputs
+server/src/generated/
+coverage/
+
+# Local Claude settings
+.claude/settings.local.json

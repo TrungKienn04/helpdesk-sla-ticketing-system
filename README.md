@@ -191,7 +191,7 @@ Các con số trong bảng là dữ liệu minh họa cho demo. Ví dụ mốc F
 | Tài liệu API                  | OpenAPI, Swagger UI                   | Mô tả hợp đồng API và thử endpoint.                                                         |
 | Quản lý mã nguồn              | Git, GitHub                           | Theo dõi thay đổi và trình bày dự án.                                                       |
 
-Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript và `tsx`. Backend hiện dùng cấu hình `commonjs` trong manifest. Dự kiến cấu hình ESM khi thiết lập Prisma 7.
+Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript và `tsx`. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`) và hiện chỉ có endpoint `GET /api/v1/health`. Prisma chưa được cấu hình.
 
 ## Kiến trúc và mô hình dữ liệu
 
@@ -241,8 +241,13 @@ Trạng thái xét duyệt, trạng thái xử lý và phân công được lưu
 helpdesk-sla-ticketing-system/
 ├── client/                     # Thư mục dành cho frontend
 ├── server/
+│   ├── src/
+│   │   ├── modules/health/     # Endpoint health
+│   │   ├── app.ts
+│   │   └── main.ts
 │   ├── package.json
-│   └── package-lock.json
+│   ├── package-lock.json
+│   └── tsconfig.json
 ├── docs/
 │   ├── 01-project-scope.md
 │   ├── 02-roles-and-permissions.md
@@ -256,7 +261,18 @@ helpdesk-sla-ticketing-system/
 
 ## Thiết lập và chạy dự án
 
-Repo hiện có manifest ở thư mục gốc và trong `server/`. Script `test` là chỗ giữ chỗ. Chưa có script khởi động backend, Prisma schema, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
+Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health. Script `test` là chỗ giữ chỗ. Chưa có test tự động, Prisma schema, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
+
+Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
+
+```bash
+npm ci
+npm run typecheck
+npm run build
+npm start
+```
+
+Server nghe tại `127.0.0.1`, cổng 3000 hoặc theo biến môi trường `PORT`. `GET http://127.0.0.1:3000/api/v1/health` trả `200` với `{"data":{"status":"ok"}}`. Khi phát triển, dùng `npm run dev` để chạy từ mã nguồn.
 
 Sau khi các phần trên được triển khai, quy trình thiết lập local dự kiến gồm:
 

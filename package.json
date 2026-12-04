@@ -1,0 +1,24 @@
+{
+  "name": "helpdesk-sla-ticketing-system",
+  "version": "1.0.0",
+  "description": "A full-stack portfolio project for managing IT support requests, ticket assignment, customer communication, service-level agreements (SLAs), and operational audit history.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TrungKienn04/helpdesk-sla-ticketing-system.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/TrungKienn04/helpdesk-sla-ticketing-system/issues"
+  },
+  "homepage": "https://github.com/TrungKienn04/helpdesk-sla-ticketing-system#readme"
+}
