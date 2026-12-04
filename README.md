@@ -242,12 +242,18 @@ helpdesk-sla-ticketing-system/
 ├── client/                     # Thư mục dành cho frontend
 ├── server/
 │   ├── src/
+│   │   ├── config/             # Kiểm tra biến môi trường
 │   │   ├── modules/health/     # Endpoint health
+│   │   ├── shared/             # Lỗi và request ID
 │   │   ├── app.ts
 │   │   └── main.ts
+│   ├── test/                   # Test API và đơn vị
+│   ├── .env.example
 │   ├── package.json
 │   ├── package-lock.json
-│   └── tsconfig.json
+│   ├── tsconfig.json
+│   ├── tsconfig.test.json
+│   └── vitest.config.ts
 ├── docs/
 │   ├── 01-project-scope.md
 │   ├── 02-roles-and-permissions.md
@@ -261,7 +267,7 @@ helpdesk-sla-ticketing-system/
 
 ## Thiết lập và chạy dự án
 
-Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health. Script `test` là chỗ giữ chỗ. Chưa có test tự động, Prisma schema, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
+Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Chưa có Prisma schema, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
 
 Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
 
@@ -269,10 +275,13 @@ Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
 npm ci
 npm run typecheck
 npm run build
+npm test
 npm start
 ```
 
 Server nghe tại `127.0.0.1`, cổng 3000 hoặc theo biến môi trường `PORT`. `GET http://127.0.0.1:3000/api/v1/health` trả `200` với `{"data":{"status":"ok"}}`. Khi phát triển, dùng `npm run dev` để chạy từ mã nguồn.
+
+Để đổi cấu hình local, sao chép `server/.env.example` thành `server/.env`. `npm start` và `npm run dev` đọc file này nếu có. Cấu hình không hợp lệ làm server dừng khi khởi động. Lỗi API trả JSON theo [mục 3 của thiết kế API](docs/05-api-design.md#3-hợp-đồng-lỗi).
 
 Sau khi các phần trên được triển khai, quy trình thiết lập local dự kiến gồm:
 

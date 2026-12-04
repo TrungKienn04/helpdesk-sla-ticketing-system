@@ -1,28 +1,29 @@
 import { createApp } from "./app.js";
+import { ConfigError, loadEnv, type Env } from "./config/env.js";
 
 const HOST = "127.0.0.1";
-const DEFAULT_PORT = 3000;
 
-function parsePort(raw: string | undefined): number | null {
-  if (raw === undefined) return DEFAULT_PORT;
-  if (!/^\d+$/.test(raw)) return null;
-
-  const port = Number(raw);
-  return port >= 1 && port <= 65535 ? port : null;
+function readConfig(): Env | null {
+  try {
+    return loadEnv(process.env);
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    console.error(error.message);
+    return null;
+  }
 }
 
-const port = parsePort(process.env.PORT);
+const env = readConfig();
 
-if (port === null) {
-  console.error("PORT phải là số nguyên từ 1 đến 65535.");
+if (env === null) {
   process.exitCode = 1;
 } else {
-  createApp().listen(port, HOST, (error) => {
+  createApp().listen(env.PORT, HOST, (error) => {
     if (error) {
       console.error(`Không khởi động được server: ${error.message}`);
       process.exitCode = 1;
       return;
     }
-    console.log(`API đang nghe tại http://${HOST}:${port}`);
+    console.log(`API đang nghe tại http://${HOST}:${env.PORT}`);
   });
 }
