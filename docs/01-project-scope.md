@@ -1,140 +1,140 @@
-# 01 — Project Scope
+# 01 — Phạm vi dự án
 
-## 1. Problem Statement
+## 1. Bài toán
 
-IT support teams need a centralized system to receive requests, determine priority, assign ownership, communicate with requesters, and track response and resolution deadlines.
+Công ty gia công phần mềm cần một hệ thống tập trung để tiếp nhận yêu cầu bảo trì và sửa lỗi, xác định mức độ ưu tiên, phân công người xử lý, trao đổi với khách hàng và theo dõi thời hạn phản hồi, xử lý.
 
-The system must make it clear:
+Phạm vi hỗ trợ chỉ gồm bảo trì và sửa lỗi trên sản phẩm phần mềm mà công ty đã gia công cho chính khách hàng gửi yêu cầu. Dự án do bên khác thực hiện và sự cố phần cứng hoặc thiết bị vật lý của doanh nghiệp hay cá nhân nằm ngoài phạm vi hỗ trợ.
 
-- Who submitted a request and who is responsible for handling it.
-- Whether a ticket is awaiting intake review or is being processed.
-- Which priority and SLA targets currently apply.
-- Whether a ticket has been resolved or closed.
-- Which important decisions and changes occurred during the ticket lifecycle.
+Hệ thống cần thể hiện rõ:
 
-In particular, the system must distinguish the time a ticket spends waiting for Admin review from the time spent on SLA-governed processing. These two periods must not be combined.
+- Ai gửi yêu cầu, yêu cầu liên quan đến sản phẩm nào và ai chịu trách nhiệm xử lý.
+- Ticket đang chờ xét duyệt hay đã vào quy trình xử lý.
+- Mức độ ưu tiên và các mốc SLA nào đang được áp dụng.
+- Ticket đã được xử lý xong hay đã đóng.
+- Những quyết định và thay đổi quan trọng trong vòng đời ticket.
 
-## 2. Product Objectives
+Thời gian chờ Admin xét duyệt phải được đo riêng với thời gian xử lý theo SLA.
 
-Build a **Helpdesk & SLA Ticketing System for a single workspace**, focusing on controlled support workflows, clear access permissions, SLA tracking, and auditable activity history.
+## 2. Mục tiêu sản phẩm
 
-The MVP aims to demonstrate the following technical and business capabilities:
+Xây dựng **hệ thống Helpdesk & SLA Ticketing cho một workspace**, tập trung vào quy trình hỗ trợ có kiểm soát, phân quyền rõ ràng, theo dõi SLA và lưu lịch sử phục vụ kiểm tra.
 
-- Designing a relational database that supports real-world workflows.
-- Enforcing access control in the backend.
-- Managing ticket statuses through explicit transition rules.
-- Separating ticket intake review, Agent assignment, and ticket processing.
-- Calculating SLA deadlines using confirmed targets.
-- Recording important decisions and changes so they can be reviewed and explained when necessary.
+MVP hướng đến các mục tiêu nghiệp vụ và kỹ thuật sau:
 
-## 3. Users and Roles
+- Thiết kế cơ sở dữ liệu quan hệ phục vụ luồng nghiệp vụ thực tế.
+- Kiểm soát quyền truy cập ở backend.
+- Quản lý trạng thái ticket bằng các quy tắc chuyển trạng thái rõ ràng.
+- Tách các bước xét duyệt, phân công Agent và xử lý ticket.
+- Tính thời hạn SLA dựa trên các mốc đã được xác nhận.
+- Ghi lại các quyết định và thay đổi quan trọng để đối chiếu và giải thích khi cần.
+
+## 3. Người dùng và vai trò
 
 ### 3.1. Customer
 
-Customers can:
+- Tạo và theo dõi ticket của mình. Khi tạo ticket, Customer nhập mã dự án đã được công ty cấp.
+- Đề xuất mức độ ưu tiên (Priority) khi tạo ticket.
+- Xem hai mốc SLA mặc định ứng với Priority đã chọn. Với mỗi mốc, Customer có thể giữ nguyên hoặc đề xuất tăng, giảm 10% hoặc 20%.
+- Xem quyết định xét duyệt của Admin, các giá trị áp dụng chính thức và lý do điều chỉnh nếu có.
+- Thêm bình luận công khai vào ticket của mình theo quy trình.
+- Xem thông báo trong ứng dụng, kết quả xử lý công khai và thông tin SLA được phép trên ticket của mình.
 
-- Create tickets and track their own tickets.
-- Propose a Priority when creating a ticket.
-- Select First Response SLA and Resolution SLA targets from company-supported options.
-- View the Admin's intake decision, including the final values applied and the reasons for any adjustments.
-- Add public comments to their own tickets according to workflow rules.
-- View permitted notifications and SLA information.
-
-Customers cannot approve their own tickets, assign Agents, or directly modify confirmed Priority/SLA values.
+Quyền duyệt ticket, phân công Agent và xác nhận Priority/SLA thuộc về Admin.
 
 ### 3.2. Agent
 
-Agents can:
+- Xem ticket trong workspace theo quy định về quyền truy cập.
+- Đăng ký nhận ticket đã được Admin chấp nhận, đang ở `OPEN` và chưa có Agent phụ trách.
+- Xử lý ticket sau khi được Admin phân công trực tiếp hoặc phê duyệt yêu cầu đăng ký nhận.
+- Gửi phản hồi công khai và thêm ghi chú nội bộ.
+- Chuyển trạng thái trong luồng xử lý của ticket mình đang phụ trách theo mục 4.5.
+- Xem thông tin SLA và lịch sử hoạt động liên quan đến công việc của mình.
 
-- View tickets in the workspace according to the access policy.
-- Submit a claim request for an accepted ticket that has no assigned Agent.
-- Process tickets after being assigned directly by an Admin or after their claim request has been approved.
-- Submit public replies and add internal notes.
-- Perform permitted status transitions.
-- View SLA information and activity history relevant to their work.
-
-Agents cannot approve claim requests, accept or reject new tickets during intake review, or modify company-wide SLA policies.
+Agent không có quyền duyệt yêu cầu đăng ký nhận ticket, xét duyệt ticket mới hoặc sửa chính sách SLA của công ty.
 
 ### 3.3. Admin
 
-Admins are responsible for:
+- Quản lý người dùng và vai trò.
+- Quản lý hồ sơ dự án đã gia công, khách hàng của từng dự án và chính sách hỗ trợ áp dụng.
+- Quản lý các mức Priority và cặp mốc SLA mặc định cho từng mức.
+- Xét duyệt ticket mới và quyết định chấp nhận hoặc từ chối.
+- Xác nhận hoặc điều chỉnh Priority theo chính sách công ty. Khi chấp nhận ticket, Admin duyệt mốc SLA Customer đề xuất hoặc áp dụng mốc mặc định nếu đề xuất chưa hợp lý.
+- Ghi lý do khi giá trị chính thức khác với giá trị Customer đã đề xuất.
+- Thông báo ngay cho Customer về quyết định xét duyệt và các điều chỉnh.
+- Duyệt hoặc từ chối yêu cầu đăng ký nhận ticket của Agent.
+- Phân công Agent ban đầu cho ticket đủ điều kiện và đóng ticket đã được xử lý xong.
+- Theo dõi dashboard, báo cáo và kết quả SLA.
 
-- Managing users and roles.
-- Managing supported Priority options, SLA targets, and applicable policies.
-- Reviewing new tickets and deciding whether to accept or reject them.
-- Confirming or adjusting the Priority, First Response SLA, and Resolution SLA proposed by Customers.
-- Providing a reason when adjusting Customer-proposed values.
-- Immediately notifying Customers of intake decisions and adjustments.
-- Approving or rejecting Agent claim requests.
-- Assigning and reassigning Agents.
-- Monitoring dashboards, reports, and SLA performance.
+Các thao tác của Admin phải tuân theo quy trình và được ghi nhận theo quy tắc lưu vết.
 
-Admins have the operational permissions required to manage tickets, but all actions must follow the workflow and be recorded according to the audit rules.
+## 4. Tính năng MVP
 
-## 4. MVP Features
+### 4.1. Xác thực và quản lý người dùng
 
-The MVP is the minimum usable, testable, and demonstrable version of the system.
+- Xác thực cho ba vai trò Customer, Agent và Admin.
+- Admin có thẩm quyền quản lý người dùng và vai trò.
+- Backend kiểm soát quyền truy cập.
 
-### 4.1. Authentication and User Management
+### 4.2. Hồ sơ dự án được hỗ trợ và quản lý ticket
 
-- Authentication for Customer, Agent, and Admin roles.
-- User and role management by authorized Admins.
-- Backend access control.
+- Tạo ticket, xem danh sách và chi tiết ticket.
+- Lưu hồ sơ các dự án phần mềm công ty đã gia công, gồm mã dự án duy nhất do công ty cấp, khách hàng, ngày hoàn thành, ngày bàn giao và chính sách hỗ trợ áp dụng.
+- Mã dự án là thông tin bắt buộc khi Customer tạo ticket. Mỗi mã đại diện cho một dự án.
+- Mỗi ticket gắn với một dự án trong danh mục công ty đã gia công cho chính khách hàng gửi yêu cầu. Backend tra mã theo danh tính Customer đã đăng nhập, kiểm tra dự án đã bàn giao và chính sách hỗ trợ đang hoạt động.
+- Nếu chính sách quy định số ngày bảo hành, backend kiểm tra thời hạn tính từ thời điểm bàn giao. Nếu chính sách không quy định số ngày, hệ thống không tự chặn theo hạn bảo hành. Admin đánh giá nội dung sự cố khi xét duyệt để xác định yêu cầu có thuộc phạm vi hỗ trợ.
+- Tìm kiếm, lọc, sắp xếp và phân trang danh sách ticket.
+- Theo dõi trạng thái xét duyệt, trạng thái xử lý và Agent phụ trách.
+- Hỗ trợ phản hồi công khai và ghi chú nội bộ với quyền xem riêng.
+- Lưu lịch sử hoạt động và các sự kiện quan trọng của ticket.
 
-### 4.2. Ticket Creation and Management
+### 4.3. Chọn mức độ ưu tiên, đề xuất SLA và xét duyệt ticket
 
-- Create tickets and view ticket lists and details.
-- Search, filter, sort, and paginate ticket lists.
-- Track intake status, processing status, and assigned Agent.
-- Support public replies and internal notes with different visibility rules.
-- Maintain activity history and important ticket events.
+1. Customer đăng nhập, nhập mã dự án cần bảo trì hoặc sửa lỗi và chọn mức độ ưu tiên (Priority).
+2. Hệ thống hiển thị hai thời lượng mặc định do công ty quy định cho mức đó: thời hạn phản hồi đầu tiên (First Response SLA) và thời hạn xử lý xong (Resolution SLA).
+3. Với mỗi mốc, Customer chọn một trong năm mức `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tính các lựa chọn từ mốc mặc định của Priority, làm tròn đến phút nguyên với tối thiểu một phút, rồi kiểm tra giá trị được gửi. Hai mốc được chọn độc lập.
 
-### 4.3. Ticket Intake and Review
+Khi Customer gửi yêu cầu hợp lệ:
 
-When a Customer submits a ticket:
+- Hệ thống lưu ticket ở `PENDING_REVIEW` cùng các giá trị Customer gửi để Admin xét duyệt. Hai mốc SLA chính thức chỉ được lưu khi Admin chấp nhận ticket.
+- Ticket chưa có trạng thái xử lý, chưa được phân công và chưa đủ điều kiện để Agent đăng ký nhận.
+- Hai SLA xử lý chỉ bắt đầu sau khi Admin chấp nhận. Thời gian chờ xét duyệt được đo riêng.
 
-- The ticket is recorded with intake status `PENDING_REVIEW`.
-- The Customer provides a proposed Priority, First Response SLA target, and Resolution SLA target.
-- All selections must be within the options supported by the company.
-- The ticket is not yet assigned and does not enter normal processing.
-- Processing SLA timers have not started; intake review waiting time is tracked separately.
+Admin xem xét phạm vi hỗ trợ, Priority và các mốc SLA của ticket. Admin có thể:
 
-The Admin reviews the ticket and its proposals and may:
+- Chấp nhận ticket và xác nhận đề xuất của Customer nếu giữ nguyên Priority và đề xuất vẫn hợp lệ, phù hợp tại lúc duyệt.
+- Chấp nhận ticket với cặp mốc mặc định hiện hành của Priority cuối cùng nếu Admin bác đề xuất thời gian, đổi Priority, hoặc đề xuất không còn hợp lệ do chính sách đã đổi.
+- Từ chối ticket, chẳng hạn khi nội dung yêu cầu nằm ngoài phạm vi hỗ trợ. Admin phải nêu lý do từ chối.
 
-- Accept the ticket without changing the proposed values.
-- Adjust one or more Priority/SLA values and then accept the ticket.
-- Reject the ticket and provide a mandatory reason.
+Khi giá trị chính thức khác đề xuất, hệ thống lưu cả giá trị ban đầu và giá trị áp dụng, cùng lý do, người xét duyệt và thời điểm quyết định. Customer nhận thông báo trong ứng dụng ngay khi có quyết định, kèm các điều chỉnh và lý do nếu có.
 
-If the Admin adjusts Priority or SLA, the system must preserve the Customer-proposed values, the final values, the reason, the actor, and the timestamp. The Customer must be notified immediately of the changes and the intake decision. The system must not silently overwrite the original proposals.
+Khi ticket được chấp nhận:
 
-When a ticket is accepted:
+- Trạng thái xét duyệt chuyển sang `ACCEPTED`.
+- Trạng thái xử lý bắt đầu ở `OPEN`.
+- Hệ thống lưu Priority và hai mốc SLA chính thức.
+- Cả hai SLA bắt đầu tính từ thời điểm chấp nhận.
+- Ticket đủ điều kiện phân công. Agent có thể đăng ký nhận nếu ticket chưa có người phụ trách.
 
-- Intake status changes to `ACCEPTED`.
-- Processing status becomes `OPEN`.
-- The final applicable Priority and SLA targets are saved.
-- Processing SLA timing starts at the acceptance timestamp.
-- The ticket becomes eligible for assignment.
+Khi ticket bị từ chối:
 
-When a ticket is rejected:
+- Trạng thái xét duyệt chuyển sang `REJECTED`.
+- Hệ thống lưu lý do từ chối và thông tin về quyết định.
+- Customer nhận thông báo.
+- Ticket không được phân công, không vào quy trình xử lý và không bắt đầu tính SLA.
 
-- Intake status changes to `REJECTED`.
-- The rejection reason and decision details are recorded.
-- The Customer is notified.
-- The ticket does not enter assignment or normal processing.
-- Processing SLA timing never starts for that ticket.
+### 4.4. Đăng ký nhận và phân công ticket
 
-### 4.4. Agent Claim Requests and Assignment
+- Chỉ Agent đang hoạt động mới được đăng ký nhận ticket đã được chấp nhận, đang ở `OPEN` và chưa có người phụ trách.
+- Yêu cầu đăng ký nhận có trạng thái riêng. Agent có quyền xử lý khi được phân công.
+- Admin có thể duyệt hoặc từ chối yêu cầu đăng ký nhận.
+- Admin có thể phân công trực tiếp hoặc duyệt đăng ký nhận để phân công ban đầu. Khi phân công, backend kiểm tra lại ticket vẫn ở `ACCEPTED/OPEN`, chưa có người phụ trách và Agent được giao còn hoạt động.
+- Mỗi ticket có tối đa một Agent đang phụ trách.
+- Backend phải xử lý an toàn các yêu cầu đồng thời để tránh phân công xung đột.
 
-- Agents can submit claim requests for accepted, unassigned tickets.
-- A claim request has its own status and does not mean the ticket has already been assigned.
-- Admins can approve or reject claim requests.
-- Admins can also assign or reassign tickets directly without a claim request.
-- Each ticket can have at most one currently assigned Agent.
-- The backend must safely handle competing requests to prevent conflicting assignments.
+### 4.5. Trạng thái xử lý ticket
 
-### 4.5. Ticket Processing Statuses
-
-The MVP supports the following processing statuses:
+MVP hỗ trợ các trạng thái xử lý sau:
 
 - `OPEN`
 - `IN_PROGRESS`
@@ -142,94 +142,99 @@ The MVP supports the following processing statuses:
 - `RESOLVED`
 - `CLOSED`
 
-Only tickets accepted by an Admin can enter the processing workflow. Every status transition must be valid under the workflow and enforced by the backend.
+Chỉ ticket được Admin chấp nhận mới vào quy trình xử lý. Backend kiểm tra mọi lần chuyển trạng thái theo quy tắc của quy trình.
 
-`RESOLVED` means the issue has been solved and the Agent has marked the ticket as resolved. `CLOSED` means the ticket has been formally closed and its normal processing workflow is complete.
+| Chuyển trạng thái                    | Người thực hiện      | Điều kiện hoặc kết quả                                                                                                                                 |
+| ------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OPEN → IN_PROGRESS`                 | Agent đang phụ trách | Bắt đầu xử lý.                                                                                                                                         |
+| `IN_PROGRESS → WAITING_FOR_CUSTOMER` | Agent đang phụ trách | Nhập nội dung bắt buộc nêu rõ Customer cần bổ sung gì. Hệ thống lưu lời nhắn công khai trên ticket, tạm dừng Resolution SLA và thông báo cho Customer. |
+| `WAITING_FOR_CUSTOMER → IN_PROGRESS` | Agent đang phụ trách | Đã có thông tin cần thiết để tiếp tục. Resolution SLA tiếp tục chạy.                                                                                   |
+| `IN_PROGRESS → RESOLVED`             | Agent đang phụ trách | Nhập tóm tắt xử lý công khai. Hệ thống ghi thời điểm và kết quả Resolution SLA. Customer xem được tóm tắt ngay trên ticket.                            |
+| `RESOLVED → CLOSED`                  | Admin                | Đóng ticket đã có kết quả xử lý, ghi thời điểm đóng và gửi thông báo hoàn tất cho Customer.                                                            |
 
-The MVP does not implicitly introduce a separate testing or approval stage between `RESOLVED` and `CLOSED`.
+Tóm tắt xử lý có thể ghi nội dung đã sửa và kết quả kiểm tra nếu có. MVP không yêu cầu bước kiểm thử riêng hoặc Customer xác nhận trước khi Admin đóng ticket. `CLOSED` là trạng thái cuối. Ticket rời danh sách công việc đang mở và vẫn nằm trong bảng `tickets` cùng lịch sử liên quan để tra cứu.
 
-### 4.6. SLA and Deadline Tracking
+### 4.6. SLA và theo dõi thời hạn
 
-The MVP supports two SLA targets:
+Công ty quy định một cặp mốc mặc định cho mỗi Priority:
 
-- **First Response SLA:** the target time for the first qualifying public response from the assigned Agent.
-- **Resolution SLA:** the target time for resolving the issue, ending when the ticket transitions to `RESOLVED`.
+- **First Response SLA** là thời lượng mục tiêu đến phản hồi công khai hợp lệ đầu tiên của Agent được giao.
+- **Resolution SLA** là thời lượng mục tiêu đến lúc sự cố được xử lý xong, ghi nhận khi ticket chuyển sang `RESOLVED`.
 
-Customers propose both SLA targets when creating a ticket. Admins confirm or adjust them according to the company's supported options and policies.
+Các mốc chính thức được xác nhận theo quy trình ở mục 4.3. Cả hai SLA bắt đầu khi Admin chấp nhận ticket và xác nhận giá trị chính thức. Thời gian chờ xét duyệt được đo riêng. Việc đổi chính sách về sau không làm đổi mốc đã lưu trên ticket.
 
-Processing SLA timing starts only when the Admin accepts the ticket and confirms the final values. Time spent waiting for Admin review is measured separately.
+MVP dùng đồng hồ 24/7. Chỉ Resolution SLA tạm dừng khi ticket ở `WAITING_FOR_CUSTOMER` và tiếp tục khi ticket trở lại `IN_PROGRESS`. Hệ thống ghi lại các khoảng tạm dừng để tính thời hạn. Lời nhắn công khai khi chuyển sang chờ được tính là First Response nếu đó là phản hồi hợp lệ đầu tiên của Agent đang phụ trách. Nếu lời nhắn đến sau hạn, ghi nhận phản hồi trễ. Nếu đã có phản hồi đầu tiên, giữ nguyên thời điểm đã ghi.
 
-The MVP uses a 24/7 clock. Resolution SLA timing pauses while the ticket is in `WAITING_FOR_CUSTOMER` and resumes when it returns to `IN_PROGRESS`. The system must record pause intervals so deadlines are calculated consistently.
+Hoàn tất trước hoặc đúng thời hạn là đạt (`MET`). Quá hạn là vi phạm (`BREACHED`). Khi hoàn tất sau hạn, giữ `BREACHED` và ghi thời điểm hoàn tất thực tế để phân biệt với trường hợp đã quá hạn nhưng chưa hoàn tất.
 
-The system must calculate deadlines, record the first-response and resolution events, and determine whether each SLA target was met or breached.
+### 4.7. Thông báo và lịch sử
 
-### 4.7. Notifications and Audit Trail
+- Thông báo trong ứng dụng khi Admin chấp nhận, từ chối hoặc đóng ticket, và khi Agent yêu cầu Customer bổ sung thông tin. Nếu Priority hoặc SLA được điều chỉnh, nêu giá trị thay đổi và lý do trong thông báo chấp nhận.
+- Ở `RESOLVED`, Customer xem kết quả công khai trên ticket. Thông báo hoàn tất được gửi khi Admin chuyển sang `CLOSED`, kèm đường dẫn đến ticket để xem kết quả.
+- Lưu lịch sử quyết định, điều chỉnh, phân công, chuyển trạng thái và các sự kiện SLA quan trọng.
+- Phân biệt nội dung công khai và ghi chú nội bộ theo quyền xem.
+- Lưu cập nhật nghiệp vụ, lịch sử và thông báo bắt buộc liên quan trong cùng giao dịch.
 
-- In-app notifications for important ticket events.
-- Immediate notifications when an Admin accepts or rejects a ticket or adjusts Priority/SLA values.
-- Activity history for decisions, adjustments, assignments, status changes, and important SLA events.
-- Clear separation between public content and internal notes.
-- Consistent updates to business data and related activity history when operations succeed or fail.
+### 4.8. Dashboard, báo cáo và kiểm thử
 
-### 4.8. Dashboard, Reporting, and Testing
+- Dashboard cơ bản cho trạng thái ticket và khối lượng công việc.
+- Báo cáo tổng hợp SLA.
+- Kiểm thử tự động cho phân quyền, quy trình, xét duyệt, phân công, quyền xem nội dung và tính SLA.
+- Tài liệu API dùng OpenAPI/Swagger UI.
+- Hướng dẫn thiết lập cùng dữ liệu và tài khoản demo không chứa thông tin nhạy cảm thật.
 
-- Basic dashboards for ticket status and workload.
-- SLA summary reports.
-- Automated tests for permissions, workflows, intake review, assignment, content visibility, and SLA calculations.
-- API documentation using OpenAPI/Swagger UI.
-- Setup instructions and demo data/accounts that contain no real sensitive information.
+## 5. Tiêu chí nghiệm thu
 
-## 5. Acceptance Criteria
+- Customer không thể truy cập ticket của Customer khác, kể cả khi thay ID trong yêu cầu API. Backend thực thi phân quyền.
+- Hồ sơ dự án cho biết mã duy nhất, khách hàng sở hữu, ngày hoàn thành, ngày bàn giao và chính sách hỗ trợ đang áp dụng. Backend chặn việc dùng mã dự án của khách hàng khác.
+- Khi tạo ticket, mã không tồn tại và mã thuộc khách hàng khác đều trả lỗi “Mã dự án không hợp lệ.” Nếu mã thuộc đúng khách hàng nhưng dự án không đủ điều kiện hỗ trợ, hệ thống báo rõ lý do này. Các trường hợp đó đều không tạo ticket.
+- Backend chặn dự án chưa bàn giao, chính sách hỗ trợ không hoạt động hoặc dự án đã hết hạn bảo hành theo chính sách có quy định thời hạn.
+- Ticket chỉ được tạo cho sản phẩm thuộc phạm vi hỗ trợ của Customer. Các yêu cầu sửa dự án do bên khác thực hiện và sự cố thiết bị vật lý không được chấp nhận vào quy trình xử lý.
+- Ticket mới ở `PENDING_REVIEW` trước khi có quyết định. Chỉ Admin có quyền chấp nhận hoặc từ chối. Từ chối phải ghi rõ lý do.
+- Khi Customer chọn Priority, hệ thống hiển thị đúng cặp mốc SLA mặc định và năm lựa chọn cho mỗi mốc. Backend từ chối giá trị ngoài các lựa chọn.
+- Admin có thể xác nhận đề xuất phù hợp. Nếu Admin bác đề xuất, đổi Priority hoặc đề xuất hết hợp lệ do đổi chính sách, hệ thống áp dụng cặp mốc mặc định hiện hành của Priority cuối cùng.
+- Mỗi điều chỉnh lưu giá trị ban đầu, giá trị chính thức, lý do, người thực hiện và thời điểm. Customer nhận thông báo trong ứng dụng ngay khi có quyết định hoặc điều chỉnh.
+- Hai SLA chỉ bắt đầu khi ticket được chấp nhận. Thời gian chờ xét duyệt được đo riêng.
+- Ticket bị từ chối không được phân công, không vào quy trình xử lý và không bắt đầu tính SLA.
+- Agent đang hoạt động chỉ có thể đăng ký nhận ticket `ACCEPTED/OPEN` chưa có người phụ trách. Yêu cầu đang chờ duyệt chưa cấp quyền xử lý. Chỉ Admin được duyệt hoặc phân công trực tiếp.
+- Mỗi ticket có tối đa một Agent đang phụ trách.
+- First Response SLA chỉ hoàn tất khi có phản hồi công khai hợp lệ đầu tiên của Agent được giao. Ghi chú nội bộ và chuyển trạng thái không hoàn tất SLA này.
+- Chuyển sang chờ yêu cầu lời nhắn công khai và chỉ tạm dừng Resolution SLA. Resolution SLA kết thúc tại `RESOLVED`. Hoàn tất đúng hạn là `MET`, hoàn tất trễ vẫn là `BREACHED` và có thời điểm hoàn tất thực tế.
+- Customer xem được tóm tắt xử lý ở `RESOLVED`. Chỉ Admin được đóng ticket và hệ thống gửi thông báo hoàn tất khi chuyển sang `CLOSED`. Ticket đã đóng vẫn tra cứu được.
+- Backend từ chối chuyển trạng thái không hợp lệ.
+- Các quyết định và thay đổi quan trọng có trong lịch sử hoạt động.
+- Ứng dụng có hướng dẫn thiết lập và có thể trình diễn bằng dữ liệu mẫu.
 
-The MVP is considered acceptable when:
+## 6. Tính năng ngoài MVP
 
-- A Customer cannot access another Customer's ticket, including by changing an ID in an API request.
-- The backend enforces permissions; the frontend is not the only protection layer.
-- A newly submitted ticket always enters `PENDING_REVIEW` before an Admin decision.
-- Only an Admin can accept or reject a ticket.
-- Rejecting a ticket requires a reason.
-- Customers can propose a Priority and two SLA targets from valid options.
-- Admins can confirm or adjust those proposals according to company policy.
-- Every adjustment records the original value, final value, reason, actor, and timestamp.
-- Customers are immediately notified of adjustments and the intake decision.
-- Processing SLA timing starts only at ticket acceptance; intake review waiting time is tracked separately.
-- Rejected tickets cannot be assigned, do not enter normal processing, and never start processing SLA timers.
-- An Agent cannot process a ticket merely because a claim request is pending.
-- Each ticket has at most one currently assigned Agent.
-- First Response SLA is satisfied only by a qualifying public response from the assigned Agent, not by an internal note or status change.
-- Resolution SLA ends when the ticket transitions to `RESOLVED` and follows the defined pause/resume rules.
-- Invalid status transitions are rejected by the backend.
-- Important decisions and changes are recorded in the activity history.
-- The application includes setup instructions and can be demonstrated with sample data.
+Các tính năng sau được dự kiến phát triển sau khi quy trình cốt lõi ổn định:
 
-## 6. Features Outside the MVP
+- Hiển thị danh sách dự án của Customer để chọn khi tạo ticket, dựa trên tài khoản đã đăng nhập.
+- Đổi Agent sau khi đã phân công ban đầu, chuyển trực tiếp từ `WAITING_FOR_CUSTOMER` sang `RESOLVED` và mở lại ticket đã `RESOLVED`.
+- SaaS đa tenant hoặc hỗ trợ nhiều tổ chức độc lập.
+- Microservices và hạ tầng điều phối phức tạp.
+- Bộ nhớ đệm Redis.
+- Tiến trình xử lý nền dùng BullMQ/Redis.
+- Cập nhật thời gian thực qua WebSockets.
+- Email/SMS và tích hợp Slack, WhatsApp hoặc hệ thống bên ngoài.
+- Thông báo tự động qua email.
+- Tệp đính kèm.
+- Phân loại ticket bằng AI hoặc chatbot.
+- Kho kiến thức, khảo sát, chat trực tiếp và quy trình hỗ trợ đa kênh.
+- Lịch giờ làm việc, ngày nghỉ và quy tắc SLA nâng cao theo giờ làm việc.
 
-The following features are planned for later development after the core workflow is stable:
+Đây là các hướng mở rộng đã dự kiến sau MVP.
 
-- SaaS multi-tenancy or multiple independent organizations.
-- Microservices and complex orchestration infrastructure.
-- Redis caching.
-- Background workers using BullMQ/Redis.
-- Real-time updates using WebSockets.
-- Email/SMS and integrations with Slack, WhatsApp, or external systems.
-- Automated email notifications.
-- File attachments.
-- AI-based ticket classification or chatbots.
-- Knowledge Base, surveys, live chat, and omnichannel workflows.
-- Business-hour calendars, holidays, and advanced working-time SLA rules.
+## 7. Giá trị đối với portfolio
 
-These are planned enhancements, not limitations imposed by a particular development timeline.
+Dự án tập trung vào các năng lực kỹ thuật có thể kiểm chứng qua mã nguồn và bản demo chạy được:
 
-## 7. Portfolio Value
-
-The project focuses on demonstrating technical capabilities that can be verified through code and a working demo:
-
-- Backend authorization and data ownership protection.
-- Explicit ticket workflows and valid status transitions.
-- Separation of intake review, assignment, and processing.
-- Auditable proposal, confirmation, and adjustment of Priority/SLA values.
-- First Response SLA and Resolution SLA calculations.
-- Consistent SLA pause/resume rules.
-- Reliable data transactions and activity history.
-- Automated testing and API documentation.
-- A runnable or deployable demo with safe sample data.
+- Phân quyền ở backend và bảo vệ dữ liệu theo chủ sở hữu.
+- Luồng ticket rõ ràng và kiểm soát chuyển trạng thái.
+- Tách bước xét duyệt, phân công và xử lý ticket.
+- Lưu vết đề xuất, xác nhận và điều chỉnh Priority/SLA.
+- Tính First Response SLA và Resolution SLA.
+- Áp dụng nhất quán quy tắc tạm dừng và tiếp tục SLA.
+- Cập nhật dữ liệu nhất quán bằng transaction và lưu lịch sử hoạt động.
+- Kiểm thử tự động và tài liệu API.
+- Có bản demo chạy được hoặc triển khai được với dữ liệu mẫu an toàn.
