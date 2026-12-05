@@ -1,4 +1,9 @@
-// Chưa có model. URL kết nối của Prisma CLI nằm trong prisma.config.ts.
+// Mô hình dữ liệu theo docs/04-data-model.md. URL kết nối của Prisma CLI nằm trong prisma.config.ts.
+//
+// Ba cột pendingMarker, activeMarker và openMarker phục vụ unique có điều kiện. Ở schema này
+// chúng mới là cột thường, nên ba unique tương ứng CHƯA có hiệu lực. Ràng buộc chỉ có hiệu lực
+// khi migration chuyển marker thành cột generated và được kiểm trên MySQL.
+// Ứng dụng không ghi các cột marker.
 
 generator client {
   provider            = "prisma-client"
@@ -9,4 +14,405 @@ generator client {
 
 datasource db {
   provider = "mysql"
+}
+
+enum UserRole {
+  CUSTOMER
+  AGENT
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum TicketIntakeStatus {
+  PENDING_REVIEW
+  ACCEPTED
+  REJECTED
+}
+
+enum TicketProcessingStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_FOR_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum ClaimRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum AssignmentSource {
+  CLAIM_APPROVAL
+  ADMIN_DIRECT_ASSIGNMENT
+  ADMIN_REASSIGNMENT
+  UNASSIGNMENT
+}
+
+enum MessageVisibility {
+  PUBLIC
+  INTERNAL
+}
+
+enum SlaType {
+  FIRST_RESPONSE
+  RESOLUTION
+}
+
+enum SlaCycleStatus {
+  ACTIVE
+  PAUSED
+  MET
+  BREACHED
+  CANCELLED
+}
+
+enum SlaPolicyStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum SupportPolicyStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum TicketEventVisibility {
+  CUSTOMER_VISIBLE
+  STAFF_ONLY
+}
+
+model User {
+  id           BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  fullName     String     @map("full_name") @db.VarChar(150)
+  email        String     @unique @db.VarChar(254)
+  passwordHash String     @map("password_hash") @db.VarChar(255)
+  role         UserRole
+  status       UserStatus
+  createdAt    DateTime   @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.DateTime(3)
+
+  projects              Project[]                 @relation("ProjectCustomer")
+  createdSlaPolicies    SlaPolicy[]               @relation("SlaPolicyCreatedBy")
+  updatedSlaPolicies    SlaPolicy[]               @relation("SlaPolicyUpdatedBy")
+  requestedTickets      Ticket[]                  @relation("TicketRequester")
+  createdTickets        Ticket[]                  @relation("TicketCreatedBy")
+  assignedTickets       Ticket[]                  @relation("TicketAssignedAgent")
+  reviewedIntakes       TicketIntakeReview[]      @relation("IntakeReviewedBy")
+  claimRequests         TicketClaimRequest[]      @relation("ClaimAgent")
+  reviewedClaimRequests TicketClaimRequest[]      @relation("ClaimReviewedBy")
+  assignmentsAsPrevious TicketAssignmentHistory[] @relation("AssignmentPreviousAgent")
+  assignmentsAsNew      TicketAssignmentHistory[] @relation("AssignmentNewAgent")
+  assignmentChanges     TicketAssignmentHistory[] @relation("AssignmentChangedBy")
+  messages              TicketMessage[]           @relation("MessageAuthor")
+  ticketEvents          TicketEvent[]             @relation("EventActor")
+  notifications         UserNotification[]        @relation("NotificationRecipient")
+  auditLogs             AuditLog[]                @relation("AuditActor")
+
+  @@map("users")
+}
+
+model SupportPolicy {
+  id                   BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  name                 String              @db.VarChar(120)
+  coverageScope        String              @map("coverage_scope") @db.Text
+  exclusions           String?             @db.Text
+  warrantyDurationDays Int?                @map("warranty_duration_days") @db.UnsignedInt
+  status               SupportPolicyStatus
+
+  projects Project[]
+
+  @@map("support_policies")
+}
+
+model Project {
+  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  code            String    @unique @db.VarChar(64)
+  name            String    @db.VarChar(200)
+  customerId      BigInt    @map("customer_id") @db.UnsignedBigInt
+  completedAt     DateTime? @map("completed_at") @db.DateTime(3)
+  handedOverAt    DateTime? @map("handed_over_at") @db.DateTime(3)
+  supportPolicyId BigInt    @map("support_policy_id") @db.UnsignedBigInt
+
+  customer      User          @relation("ProjectCustomer", fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supportPolicy SupportPolicy @relation(fields: [supportPolicyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tickets       Ticket[]
+
+  @@index([customerId])
+  @@index([supportPolicyId])
+  @@map("projects")
+}
+
+model SlaPolicy {
+  id                         BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  name                       String          @db.VarChar(120)
+  priority                   TicketPriority
+  firstResponseTargetMinutes Int             @map("first_response_target_minutes") @db.UnsignedInt
+  resolutionTargetMinutes    Int             @map("resolution_target_minutes") @db.UnsignedInt
+  status                     SlaPolicyStatus
+  createdByUserId            BigInt          @map("created_by_user_id") @db.UnsignedBigInt
+  updatedByUserId            BigInt          @map("updated_by_user_id") @db.UnsignedBigInt
+  createdAt                  DateTime        @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt                  DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
+  // C08: GENERATED ALWAYS AS (IF(status = 'ACTIVE', 1, NULL)).
+  activeMarker               Int?            @map("active_marker") @db.UnsignedTinyInt
+
+  createdBy       User                 @relation("SlaPolicyCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy       User                 @relation("SlaPolicyUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  proposedReviews TicketIntakeReview[]
+  tickets         Ticket[]
+
+  @@unique([priority, activeMarker])
+  @@index([createdByUserId])
+  @@index([updatedByUserId])
+  @@map("sla_policies")
+}
+
+model Ticket {
+  id                         BigInt                  @id @default(autoincrement()) @db.UnsignedBigInt
+  projectId                  BigInt                  @map("project_id") @db.UnsignedBigInt
+  requesterId                BigInt                  @map("requester_id") @db.UnsignedBigInt
+  createdByUserId            BigInt                  @map("created_by_user_id") @db.UnsignedBigInt
+  subject                    String                  @db.VarChar(200)
+  description                String                  @db.Text
+  intakeStatus               TicketIntakeStatus      @map("intake_status")
+  processingStatus           TicketProcessingStatus? @map("processing_status")
+  priority                   TicketPriority?
+  slaPolicyId                BigInt?                 @map("sla_policy_id") @db.UnsignedBigInt
+  firstResponseTargetMinutes Int?                    @map("first_response_target_minutes") @db.UnsignedInt
+  resolutionTargetMinutes    Int?                    @map("resolution_target_minutes") @db.UnsignedInt
+  acceptedAt                 DateTime?               @map("accepted_at") @db.DateTime(3)
+  assignedAgentId            BigInt?                 @map("assigned_agent_id") @db.UnsignedBigInt
+  createdAt                  DateTime                @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt                  DateTime                @updatedAt @map("updated_at") @db.DateTime(3)
+
+  project           Project                   @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requester         User                      @relation("TicketRequester", fields: [requesterId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy         User                      @relation("TicketCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  slaPolicy         SlaPolicy?                @relation(fields: [slaPolicyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignedAgent     User?                     @relation("TicketAssignedAgent", fields: [assignedAgentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  intakeReview      TicketIntakeReview?
+  claimRequests     TicketClaimRequest[]
+  assignmentHistory TicketAssignmentHistory[]
+  messages          TicketMessage[]
+  slaCycles         TicketSlaCycle[]
+  events            TicketEvent[]
+  notifications     UserNotification[]
+
+  @@index([requesterId, createdAt])
+  @@index([intakeStatus, createdAt])
+  @@index([processingStatus, updatedAt])
+  @@index([assignedAgentId, processingStatus, updatedAt])
+  @@index([priority, processingStatus])
+  @@index([projectId])
+  @@index([createdByUserId])
+  @@index([slaPolicyId])
+  @@map("tickets")
+}
+
+model TicketIntakeReview {
+  id                                 BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  ticketId                           BigInt         @unique @map("ticket_id") @db.UnsignedBigInt
+  proposedPriority                   TicketPriority @map("proposed_priority")
+  proposedSlaPolicyId                BigInt         @map("proposed_sla_policy_id") @db.UnsignedBigInt
+  proposedFirstResponseTargetMinutes Int            @map("proposed_first_response_target_minutes") @db.UnsignedInt
+  proposedResolutionTargetMinutes    Int            @map("proposed_resolution_target_minutes") @db.UnsignedInt
+  reviewedByUserId                   BigInt?        @map("reviewed_by_user_id") @db.UnsignedBigInt
+  reviewedAt                         DateTime?      @map("reviewed_at") @db.DateTime(3)
+  adjustmentReason                   String?        @map("adjustment_reason") @db.Text
+  rejectionReason                    String?        @map("rejection_reason") @db.Text
+  createdAt                          DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt                          DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+
+  ticket            Ticket    @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  proposedSlaPolicy SlaPolicy @relation(fields: [proposedSlaPolicyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy        User?     @relation("IntakeReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([proposedSlaPolicyId])
+  @@index([reviewedByUserId])
+  @@map("ticket_intake_reviews")
+}
+
+model TicketClaimRequest {
+  id               BigInt             @id @default(autoincrement()) @db.UnsignedBigInt
+  ticketId         BigInt             @map("ticket_id") @db.UnsignedBigInt
+  agentId          BigInt             @map("agent_id") @db.UnsignedBigInt
+  status           ClaimRequestStatus
+  requestedAt      DateTime           @map("requested_at") @db.DateTime(3)
+  reviewedByUserId BigInt?            @map("reviewed_by_user_id") @db.UnsignedBigInt
+  reviewedAt       DateTime?          @map("reviewed_at") @db.DateTime(3)
+  decisionReason   String?            @map("decision_reason") @db.Text
+  createdAt        DateTime           @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
+  // C08: GENERATED ALWAYS AS (IF(status = 'PENDING', 1, NULL)).
+  pendingMarker    Int?               @map("pending_marker") @db.UnsignedTinyInt
+
+  ticket      Ticket                    @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  agent       User                      @relation("ClaimAgent", fields: [agentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy  User?                     @relation("ClaimReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignments TicketAssignmentHistory[]
+
+  @@unique([ticketId, agentId, pendingMarker])
+  @@index([ticketId, status, requestedAt])
+  @@index([agentId, status, requestedAt])
+  @@index([reviewedByUserId])
+  @@map("ticket_claim_requests")
+}
+
+model TicketAssignmentHistory {
+  id              BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
+  ticketId        BigInt           @map("ticket_id") @db.UnsignedBigInt
+  previousAgentId BigInt?          @map("previous_agent_id") @db.UnsignedBigInt
+  newAgentId      BigInt?          @map("new_agent_id") @db.UnsignedBigInt
+  changedByUserId BigInt           @map("changed_by_user_id") @db.UnsignedBigInt
+  claimRequestId  BigInt?          @map("claim_request_id") @db.UnsignedBigInt
+  source          AssignmentSource
+  reason          String?          @db.Text
+  changedAt       DateTime         @map("changed_at") @db.DateTime(3)
+
+  ticket        Ticket              @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  previousAgent User?               @relation("AssignmentPreviousAgent", fields: [previousAgentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  newAgent      User?               @relation("AssignmentNewAgent", fields: [newAgentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  changedBy     User                @relation("AssignmentChangedBy", fields: [changedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  claimRequest  TicketClaimRequest? @relation(fields: [claimRequestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([ticketId, changedAt])
+  @@index([previousAgentId])
+  @@index([newAgentId])
+  @@index([changedByUserId])
+  @@index([claimRequestId])
+  @@map("ticket_assignment_history")
+}
+
+model TicketMessage {
+  id           BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  ticketId     BigInt            @map("ticket_id") @db.UnsignedBigInt
+  authorUserId BigInt            @map("author_user_id") @db.UnsignedBigInt
+  visibility   MessageVisibility
+  body         String            @db.Text
+  createdAt    DateTime          @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.DateTime(3)
+
+  ticket             Ticket           @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  author             User             @relation("MessageAuthor", fields: [authorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  qualifiedSlaCycles TicketSlaCycle[]
+  referencingEvents  TicketEvent[]
+
+  @@index([ticketId, createdAt, id])
+  @@index([authorUserId])
+  @@map("ticket_messages")
+}
+
+model TicketSlaCycle {
+  id                  BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  ticketId            BigInt         @map("ticket_id") @db.UnsignedBigInt
+  slaType             SlaType        @map("sla_type")
+  cycleNumber         Int            @map("cycle_number") @db.UnsignedInt
+  targetMinutes       Int            @map("target_minutes") @db.UnsignedInt
+  startedAt           DateTime       @map("started_at") @db.DateTime(3)
+  dueAt               DateTime       @map("due_at") @db.DateTime(3)
+  status              SlaCycleStatus
+  completedAt         DateTime?      @map("completed_at") @db.DateTime(3)
+  breachedAt          DateTime?      @map("breached_at") @db.DateTime(3)
+  qualifyingMessageId BigInt?        @map("qualifying_message_id") @db.UnsignedBigInt
+  createdAt           DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.DateTime(3)
+
+  ticket            Ticket           @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  qualifyingMessage TicketMessage?   @relation(fields: [qualifyingMessageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  pauses            TicketSlaPause[]
+
+  @@unique([ticketId, slaType, cycleNumber])
+  @@index([status, dueAt])
+  @@index([qualifyingMessageId])
+  @@map("ticket_sla_cycles")
+}
+
+model TicketSlaPause {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  slaCycleId BigInt    @map("sla_cycle_id") @db.UnsignedBigInt
+  pausedAt   DateTime  @map("paused_at") @db.DateTime(3)
+  resumedAt  DateTime? @map("resumed_at") @db.DateTime(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  // C08: GENERATED ALWAYS AS (IF(resumed_at IS NULL, 1, NULL)).
+  openMarker Int?      @map("open_marker") @db.UnsignedTinyInt
+
+  slaCycle TicketSlaCycle @relation(fields: [slaCycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([slaCycleId, openMarker])
+  @@index([slaCycleId, pausedAt])
+  @@map("ticket_sla_pauses")
+}
+
+model TicketEvent {
+  id               BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
+  ticketId         BigInt                @map("ticket_id") @db.UnsignedBigInt
+  actorUserId      BigInt?               @map("actor_user_id") @db.UnsignedBigInt
+  eventType        String                @map("event_type") @db.VarChar(50)
+  visibility       TicketEventVisibility
+  relatedMessageId BigInt?               @map("related_message_id") @db.UnsignedBigInt
+  beforeData       Json?                 @map("before_data")
+  afterData        Json?                 @map("after_data")
+  metadata         Json?
+  createdAt        DateTime              @default(now()) @map("created_at") @db.DateTime(3)
+
+  ticket         Ticket         @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor          User?          @relation("EventActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  relatedMessage TicketMessage? @relation(fields: [relatedMessageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([ticketId, createdAt, id])
+  @@index([ticketId, visibility, createdAt])
+  @@index([actorUserId])
+  @@index([relatedMessageId])
+  @@map("ticket_events")
+}
+
+model UserNotification {
+  id              BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  recipientUserId BigInt    @map("recipient_user_id") @db.UnsignedBigInt
+  ticketId        BigInt?   @map("ticket_id") @db.UnsignedBigInt
+  eventType       String    @map("event_type") @db.VarChar(50)
+  title           String    @db.VarChar(180)
+  body            String    @db.Text
+  payload         Json?
+  readAt          DateTime? @map("read_at") @db.DateTime(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+
+  recipient User    @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ticket    Ticket? @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([recipientUserId, readAt, createdAt])
+  @@index([ticketId])
+  @@map("user_notifications")
+}
+
+model AuditLog {
+  id          BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  actorUserId BigInt?  @map("actor_user_id") @db.UnsignedBigInt
+  action      String   @db.VarChar(80)
+  targetType  String   @map("target_type") @db.VarChar(80)
+  targetId    String   @map("target_id") @db.VarChar(64)
+  beforeData  Json?    @map("before_data")
+  afterData   Json?    @map("after_data")
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime(3)
+
+  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("audit_logs")
 }
