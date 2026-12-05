@@ -191,7 +191,7 @@ Các con số trong bảng là dữ liệu minh họa cho demo. Ví dụ mốc F
 | Tài liệu API                  | OpenAPI, Swagger UI                   | Mô tả hợp đồng API và thử endpoint.                                                         |
 | Quản lý mã nguồn              | Git, GitHub                           | Theo dõi thay đổi và trình bày dự án.                                                       |
 
-Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript và `tsx`. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`) và hiện chỉ có endpoint `GET /api/v1/health`. Prisma chưa được cấu hình.
+Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript, `tsx` và Prisma 7.10.1 cùng adapter MariaDB. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`) và hiện chỉ có endpoint `GET /api/v1/health`. Prisma đã có cấu hình và schema chưa có model, API chưa dùng database.
 
 ## Kiến trúc và mô hình dữ liệu
 
@@ -241,16 +241,19 @@ Trạng thái xét duyệt, trạng thái xử lý và phân công được lưu
 helpdesk-sla-ticketing-system/
 ├── client/                     # Thư mục dành cho frontend
 ├── server/
+│   ├── prisma/                 # Prisma schema
+│   ├── scripts/                # Smoke check kết nối database
 │   ├── src/
 │   │   ├── config/             # Kiểm tra biến môi trường
 │   │   ├── modules/health/     # Endpoint health
-│   │   ├── shared/             # Lỗi và request ID
+│   │   ├── shared/             # Lỗi, request ID và Prisma Client
 │   │   ├── app.ts
 │   │   └── main.ts
 │   ├── test/                   # Test API và đơn vị
 │   ├── .env.example
 │   ├── package.json
 │   ├── package-lock.json
+│   ├── prisma.config.ts
 │   ├── tsconfig.json
 │   ├── tsconfig.test.json
 │   └── vitest.config.ts
@@ -260,28 +263,66 @@ helpdesk-sla-ticketing-system/
 │   ├── 03-workflow-and-sla.md
 │   ├── 04-data-model.md
 │   └── 05-api-design.md
+├── infra/mysql/init/           # Tạo database và tài khoản MySQL dev
+├── .env.example                # Biến cho Docker Compose
+├── .gitattributes
 ├── .gitignore
+├── compose.yaml
 ├── package.json
 └── README.md
 ```
 
 ## Thiết lập và chạy dự án
 
-Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Chưa có Prisma schema, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
+Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Chưa có model, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
 
 Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
 
 ```bash
-npm ci
+npm ci --ignore-scripts
+npm run db:validate
+npm run db:generate
 npm run typecheck
 npm run build
 npm test
 npm start
 ```
 
+`npm run db:generate` sinh Prisma Client vào `server/src/generated/` (Git bỏ qua) và cần chạy trước `typecheck`, `build`. Prisma CLI có thể tải engine ở lần chạy đầu. Các lệnh trên không cần database.
+
 Server nghe tại `127.0.0.1`, cổng 3000 hoặc theo biến môi trường `PORT`. `GET http://127.0.0.1:3000/api/v1/health` trả `200` với `{"data":{"status":"ok"}}`. Khi phát triển, dùng `npm run dev` để chạy từ mã nguồn.
 
 Để đổi cấu hình local, sao chép `server/.env.example` thành `server/.env`. `npm start` và `npm run dev` đọc file này nếu có. Cấu hình không hợp lệ làm server dừng khi khởi động. Lỗi API trả JSON theo [mục 3 của thiết kế API](docs/05-api-design.md#3-hợp-đồng-lỗi).
+
+### MySQL local
+
+> Đã kiểm trên Windows 11 với Docker Desktop và MySQL 8.4.13. CI Linux cho phần này còn chờ kết quả.
+
+[compose.yaml](compose.yaml) chạy MySQL 8.4.13 tại `127.0.0.1:3307`. Khi volume còn trống, [script khởi tạo](infra/mysql/init/01-init.sh) tạo hai database `helpdesk_dev`, `helpdesk_test` và hai tài khoản: `helpdesk_migrator` cho Prisma CLI, `helpdesk_app` cho ứng dụng với quyền đọc, ghi dữ liệu.
+
+1. Sao chép `.env.example` ở thư mục gốc thành `.env` và thay mọi giá trị trong `<...>`. Mật khẩu chỉ gồm chữ và số.
+2. Sao chép `server/.env.example` thành `server/.env` và điền cùng mật khẩu vào hai chuỗi kết nối.
+3. Bật Docker, rồi chạy ở thư mục gốc: `docker compose up -d --wait mysql`.
+4. Trong `server/`, sau `npm run db:generate`, kiểm kết nối bằng tài khoản ứng dụng (cú pháp Git Bash):
+
+```bash
+CHECKPOINT_DISABLE=1 npm run db:check -- --expect-database=helpdesk_dev --allow-public-key-retrieval
+```
+
+`db:check` chỉ đọc. Lệnh thất bại nếu tài khoản không phải `helpdesk_app` hoặc database đang dùng khác tên được chỉ định.
+
+Cờ `--allow-public-key-retrieval` chỉ dành cho MySQL dev qua loopback, không dùng cho môi trường khác. Cờ mặc định tắt và chỉ nhận host `127.0.0.1`, `::1` hoặc `localhost`. Khi bật, kết nối không có TLS chấp nhận public key do phía server gửi để xác thực.
+
+Kết quả kiểm trên Windows ngày 05/12/2026:
+
+- Sau khi restart MySQL, lệnh trên đạt với `user=helpdesk_app`, `database=helpdesk_dev`, phiên bản 8.4.13.
+- Cũng sau một lần restart, chạy không có cờ bị lỗi `P2010`. Nguyên nhân nhiều khả năng là cache xác thực `caching_sha2_password` đã trống. Mã lỗi của driver chưa được xem.
+- `SHOW GRANTS` khớp quyền mô tả ở trên cho cả hai database. `prisma db execute` chạy được `SELECT 1` bằng tài khoản migrator.
+- Chưa kiểm: các nhánh lỗi của `db:check` về sai tài khoản, sai database, host ngoài loopback, và script khởi tạo trên máy chủ Linux.
+
+`docker compose down` dừng container và giữ dữ liệu. Thêm `-v` sẽ xóa volume cùng toàn bộ dữ liệu.
+
+### Quy trình đầy đủ dự kiến
 
 Sau khi các phần trên được triển khai, quy trình thiết lập local dự kiến gồm:
 
@@ -293,7 +334,7 @@ Sau khi các phần trên được triển khai, quy trình thiết lập local 
 
 ## Cấu hình môi trường
 
-Cấu hình dự kiến gồm kết nối MySQL, thiết lập server, khóa ký và tham số xác minh JWT, cùng origin frontend được phép. Tên biến và file mẫu sẽ được ghi khi cấu hình ứng dụng có thể xác minh.
+Biến hiện có nằm trong [.env.example](.env.example) (mật khẩu cho Docker Compose) và [server/.env.example](server/.env.example) (`PORT`, `DATABASE_URL`, `MIGRATE_DATABASE_URL`). Cấu hình dự kiến còn gồm khóa ký và tham số xác minh JWT, cùng origin frontend được phép. Tên các biến này sẽ được ghi khi cấu hình ứng dụng có thể xác minh.
 
 - Dùng dữ liệu giả và thông tin kết nối dành cho dev/test.
 - Giữ bí mật ngoài Git. File `.env.example` khi được thêm chỉ chứa giá trị mẫu.

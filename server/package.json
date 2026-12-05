@@ -9,13 +9,18 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/main.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:validate": "prisma validate",
+    "db:generate": "prisma generate",
+    "db:check": "tsx --env-file-if-exists=.env scripts/check-db.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
     "express": "^5.3.0",
     "zod": "^4.6.7"
   },
@@ -23,6 +28,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
+    "prisma": "7.10.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

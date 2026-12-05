@@ -1,0 +1,12 @@
+// Chưa có model. URL kết nối của Prisma CLI nằm trong prisma.config.ts.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "mysql"
+}

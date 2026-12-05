@@ -1,0 +1,2 @@
+# Script shell được mount vào container Linux nên phải giữ LF.
+*.sh text eol=lf
