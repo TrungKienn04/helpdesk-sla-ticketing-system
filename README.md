@@ -296,7 +296,7 @@ Server nghe tại `127.0.0.1`, cổng 3000 hoặc theo biến môi trường `PO
 
 ### MySQL local
 
-> Đã kiểm trên Windows 11 với Docker Desktop và MySQL 8.4.13. Job CI `Server migration and database tests` áp migration và chạy test database trên MySQL 8.4.13 tạm thời. Để chạy test database trên máy, cần áp migration vào `helpdesk_test` trước.
+> Đã kiểm trên Windows 11 với Docker Desktop và MySQL 8.4.13. Job CI `Server migration and database tests` áp migration và chạy test database trên MySQL 8.4.13 tạm thời. Database local mới tạo chưa có bảng. Cần áp migration vào `helpdesk_test` trước khi chạy test database.
 
 [compose.yaml](compose.yaml) chạy MySQL 8.4.13 tại `127.0.0.1:3307`. Khi volume còn trống, [script khởi tạo](infra/mysql/init/01-init.sh) tạo hai database `helpdesk_dev`, `helpdesk_test` và hai tài khoản: `helpdesk_migrator` cho Prisma CLI, `helpdesk_app` cho ứng dụng với quyền đọc, ghi dữ liệu.
 
@@ -318,7 +318,9 @@ Kết quả kiểm trên Windows ngày 05/12/2026:
 - Sau khi restart MySQL, lệnh trên đạt với `user=helpdesk_app`, `database=helpdesk_dev`, phiên bản 8.4.13.
 - Cũng sau một lần restart, chạy không có cờ bị lỗi `P2010`. Nguyên nhân nhiều khả năng là cache xác thực `caching_sha2_password` đã trống. Mã lỗi của driver chưa được xem.
 - `SHOW GRANTS` khớp quyền mô tả ở trên cho cả hai database. `prisma db execute` chạy được `SELECT 1` bằng tài khoản migrator.
-- Chưa kiểm: các nhánh lỗi của `db:check` về sai tài khoản, sai database, host ngoài loopback, và script khởi tạo trên máy chủ Linux.
+- Chưa kiểm: các nhánh lỗi của `db:check` về sai tài khoản, sai database và host ngoài loopback.
+
+Script khởi tạo đã chạy trên runner Linux trong job CI `Server migration and database tests` ở commit `397cad8`.
 
 `docker compose down` dừng container và giữ dữ liệu. Thêm `-v` sẽ xóa volume cùng toàn bộ dữ liệu.
 
@@ -327,6 +329,21 @@ Kết quả kiểm trên Windows ngày 05/12/2026:
 [Schema Prisma](server/prisma/schema.prisma) có 14 model. [Migration khởi tạo](server/prisma/migrations/20261205163645_init/migration.sql) đặt collation `utf8mb4_0900_ai_ci`, tạo ba cột generated cho ràng buộc duy nhất có điều kiện và 13 ràng buộc `CHECK`. Schema Prisma không biểu diễn được cột generated và `CHECK`.
 
 Kết quả diễn tập ngày 05/12/2026 trên container tạm MySQL 8.4.13: áp migration thành công, `prisma migrate diff` không báo khác biệt và 47/47 test database đạt, gồm ba ca tài khoản `helpdesk_app` bị từ chối DDL.
+
+Kết quả trên MySQL local, Windows, ngày 06/12/2026:
+
+- `helpdesk_test`: áp migration thành công, `prisma migrate diff` không báo khác biệt, 44 test database đạt và ba ca DDL được bỏ qua vì đây không phải container dùng một lần. 14 bảng nghiệp vụ còn rỗng sau test.
+- `helpdesk_dev`: áp migration thành công, `prisma migrate diff` không báo khác biệt, 14 bảng nghiệp vụ rỗng và `db:check` đạt. Không chạy test database trên database này.
+
+Prisma CLI mặc định dùng database ghi trong `MIGRATE_DATABASE_URL`. Để chọn database khác trên MySQL local mà không sửa `server/.env`, đặt `MIGRATE_TARGET_DATABASE` là `helpdesk_dev` hoặc `helpdesk_test` cho lệnh cần chạy. Khi đó URL phải là `mysql://` tại `127.0.0.1:3307` với user `helpdesk_migrator`, không có query (`?...`) hay fragment (`#...`), và cấu hình chỉ thay tên database. Tên database khác, kể cả chuỗi rỗng, hoặc URL không đạt các điều kiện này làm lệnh dừng với lỗi. Không đặt biến thì URL được giữ nguyên.
+
+Ví dụ lệnh chỉ đọc trong `server/` (cú pháp Git Bash):
+
+```bash
+CHECKPOINT_DISABLE=1 MIGRATE_TARGET_DATABASE=helpdesk_test npx --no-install prisma migrate status
+```
+
+Thay `status` bằng `deploy` để áp migration vào database đã chọn. Lệnh `deploy` ghi vào database.
 
 `npm test` không gồm test database. `npm run test:db` cần `TEST_DATABASE_URL` riêng, đặt trong môi trường hoặc `server/.env.test`, và chỉ nhận `helpdesk_test` trên loopback với tài khoản `helpdesk_app`. Ba ca DDL chỉ chạy trên container dùng một lần.
 
