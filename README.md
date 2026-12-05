@@ -274,7 +274,7 @@ helpdesk-sla-ticketing-system/
 
 ## Thiết lập và chạy dự án
 
-Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Chưa có seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
+Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Backend có lệnh seed [dữ liệu demo](#dữ-liệu-demo) cho database dev. Chưa có manifest frontend để chạy thử toàn bộ ứng dụng.
 
 Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
 
@@ -333,7 +333,7 @@ Kết quả diễn tập ngày 05/12/2026 trên container tạm MySQL 8.4.13: á
 Kết quả trên MySQL local, Windows, ngày 06/12/2026:
 
 - `helpdesk_test`: áp migration thành công, `prisma migrate diff` không báo khác biệt, 44 test database đạt và ba ca DDL được bỏ qua vì đây không phải container dùng một lần. 14 bảng nghiệp vụ còn rỗng sau test.
-- `helpdesk_dev`: áp migration thành công, `prisma migrate diff` không báo khác biệt, 14 bảng nghiệp vụ rỗng và `db:check` đạt. Không chạy test database trên database này.
+- `helpdesk_dev`: áp migration thành công, `prisma migrate diff` không báo khác biệt và `db:check` đạt. Ngay sau khi áp migration, trước khi seed, 14 bảng nghiệp vụ còn rỗng. Không chạy test database trên database này.
 
 Prisma CLI mặc định dùng database ghi trong `MIGRATE_DATABASE_URL`. Để chọn database khác trên MySQL local mà không sửa `server/.env`, đặt `MIGRATE_TARGET_DATABASE` là `helpdesk_dev` hoặc `helpdesk_test` cho lệnh cần chạy. Khi đó URL phải là `mysql://` tại `127.0.0.1:3307` với user `helpdesk_migrator`, không có query (`?...`) hay fragment (`#...`), và cấu hình chỉ thay tên database. Tên database khác, kể cả chuỗi rỗng, hoặc URL không đạt các điều kiện này làm lệnh dừng với lỗi. Không đặt biến thì URL được giữ nguyên.
 
@@ -349,19 +349,78 @@ Thay `status` bằng `deploy` để áp migration vào database đã chọn. L�
 
 Trên Windows, chạy Vitest (`npm test`, `npm run test:db`) từ đường dẫn có ký tự ổ đĩa viết hoa, ví dụ `D:\...`. Khi thư mục làm việc viết thường `d:\...`, Vitest không nạp được file test.
 
+#### Dữ liệu demo
+
+`db:seed` ghi dữ liệu giả vào `helpdesk_dev` bằng tài khoản ứng dụng. Trước đó, cài dependency, chạy `npm run db:generate` và tạo hai file `.env` theo các bước ở [MySQL local](#mysql-local). Thứ tự thao tác (cú pháp Git Bash):
+
+1. Khởi động MySQL, ở thư mục gốc:
+
+   ```bash
+   docker compose up -d --wait mysql
+   ```
+
+2. Áp migration lên `helpdesk_dev`, trong `server/`. Lệnh này ghi vào database:
+
+   ```bash
+   CHECKPOINT_DISABLE=1 MIGRATE_TARGET_DATABASE=helpdesk_dev npx --no-install prisma migrate deploy
+   ```
+
+3. Đặt mật khẩu demo trong `server/.env`, thay `<mat-khau-demo>` bằng giá trị của bạn:
+
+   ```bash
+   SEED_DEMO_PASSWORD=<mat-khau-demo>
+   ```
+
+   Mật khẩu cần ít nhất 12 ký tự, không chứa `<` hoặc `>`. Nếu có `#`, đặt giá trị trong dấu nháy.
+
+4. Chạy seed từ `server/`:
+
+   ```bash
+   npm run db:seed -- --database=helpdesk_dev --allow-public-key-retrieval
+   ```
+
+Lệnh chỉ nhận `DATABASE_URL` là `mysql://` tại `127.0.0.1:3307`, user `helpdesk_app`, database `helpdesk_dev`, không có query hay fragment.
+
+`SEED_DEMO_PASSWORD` chỉ được dùng khi seed tạo tài khoản demo mới. Đổi biến rồi seed lại vẫn giữ mật khẩu đã lưu của tài khoản hiện có.
+
+| Tài khoản                 | Vai trò    |
+| ------------------------- | ---------- |
+| `admin@example.test`      | `ADMIN`    |
+| `agent@example.test`      | `AGENT`    |
+| `agent-b@example.test`    | `AGENT`    |
+| `customer@example.test`   | `CUSTOMER` |
+| `customer-b@example.test` | `CUSTOMER` |
+
+Các tài khoản do cùng một lần seed tạo dùng chung mật khẩu demo, lưu dưới dạng băm Argon2id với muối riêng. Backend chưa có API đăng nhập, phần này sẽ làm ở C10.
+
+| Mã dự án       | Customer                  | Chính sách hỗ trợ     | Bàn giao, tính từ lần seed tạo dự án |
+| -------------- | ------------------------- | --------------------- | ------------------------------------ |
+| `PRJ-DEMO-001` | `customer@example.test`   | không thời hạn        | 30 ngày trước                        |
+| `PRJ-DEMO-002` | `customer@example.test`   | bảo hành 90 ngày      | 10 ngày trước                        |
+| `PRJ-DEMO-003` | `customer@example.test`   | bảo hành 90 ngày      | 200 ngày trước, đã hết hạn           |
+| `PRJ-DEMO-004` | `customer@example.test`   | không thời hạn        | chưa bàn giao                        |
+| `PRJ-DEMO-005` | `customer@example.test`   | đã ngừng (`INACTIVE`) | 30 ngày trước                        |
+| `PRJ-DEMO-101` | `customer-b@example.test` | không thời hạn        | 30 ngày trước                        |
+
+Seed cũng tạo SLA `ACTIVE` cho bốn Priority theo bảng [Mốc mặc định theo Priority](#mốc-mặc-định-theo-priority). Chưa seed ticket.
+
+Chạy lại chỉ tạo bản ghi còn thiếu, không sửa, xóa hay đặt lại mật khẩu. Vì vậy `PRJ-DEMO-002` hết bảo hành khoảng 80 ngày sau lần seed đầu. Lệnh dừng mà không ghi gì nếu email demo đã có với vai trò hoặc trạng thái khác, mã dự án demo thuộc Customer khác, hoặc có hai chính sách hỗ trợ trùng tên demo. SLA `ACTIVE` khác số phút, và chính sách hỗ trợ hoặc dự án đã bị đổi, được giữ nguyên và báo ra.
+
+Kết quả trên MySQL local, Windows, ngày 06/12/2026, sau khi thêm seed: `helpdesk_test` có 50 ca test database đạt và ba ca DDL được bỏ qua. Trên `helpdesk_dev`, lần seed đầu tạo 5 tài khoản, 3 chính sách hỗ trợ, 6 dự án và 4 SLA, lần hai không tạo thêm.
+
 ### Quy trình đầy đủ dự kiến
 
 Sau khi các phần trên được triển khai, quy trình thiết lập local dự kiến gồm:
 
 1. Clone repo, cài dependency theo manifest và lockfile của từng phần.
 2. Khởi động MySQL 8.x và cấu hình môi trường local.
-3. Áp migration và seed tài khoản, dự án, chính sách và ticket demo bằng dữ liệu giả.
+3. Áp migration và seed tài khoản, dự án, chính sách và SLA bằng dữ liệu giả. Ticket demo sẽ bổ sung khi có luồng xử lý.
 4. Chạy backend và frontend theo script thực tế trong manifest.
 5. Kiểm tra endpoint health, xác thực, xét duyệt, phân công và SLA. Chạy bộ test và mở tài liệu API khi có.
 
 ## Cấu hình môi trường
 
-Biến hiện có nằm trong [.env.example](.env.example) (mật khẩu cho Docker Compose) và [server/.env.example](server/.env.example) (`PORT`, `DATABASE_URL`, `MIGRATE_DATABASE_URL`). Cấu hình dự kiến còn gồm khóa ký và tham số xác minh JWT, cùng origin frontend được phép. Tên các biến này sẽ được ghi khi cấu hình ứng dụng có thể xác minh.
+Biến hiện có nằm trong [.env.example](.env.example) (mật khẩu cho Docker Compose) và [server/.env.example](server/.env.example) (`PORT`, `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `SEED_DEMO_PASSWORD`). Cấu hình dự kiến còn gồm khóa ký và tham số xác minh JWT, cùng origin frontend được phép. Tên các biến này sẽ được ghi khi cấu hình ứng dụng có thể xác minh.
 
 - Dùng dữ liệu giả và thông tin kết nối dành cho dev/test.
 - Giữ bí mật ngoài Git. File `.env.example` khi được thêm chỉ chứa giá trị mẫu.
@@ -428,7 +487,7 @@ Cả hai mốc thuộc phạm vi dự án. Chỉ coi MVP hoàn tất sau khi xon
 
 - [ ] Hoàn thiện cấu hình Express 5, TypeScript và xử lý lỗi tập trung.
 - [ ] Thêm endpoint health, xác thực JWT và phân quyền.
-- [ ] Cấu hình Prisma/MySQL, tạo migration ban đầu và seed dữ liệu dev.
+- [x] Cấu hình Prisma/MySQL, tạo migration ban đầu và seed dữ liệu dev.
 
 ### 3. Luồng ticket
 
