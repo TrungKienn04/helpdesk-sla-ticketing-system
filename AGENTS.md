@@ -18,6 +18,14 @@
 
 **Duyệt riêng trước thao tác nhạy cảm.** Áp dụng cho cài, nâng hoặc gỡ dependency, sửa lockfile, chạy lifecycle script, thêm skill/plugin, thay đổi auth/quyền, schema/migration, CI/deploy, truy cập secret, ghi DB, ghi Git và ghi ra hệ thống ngoài. Không tự stage, commit, push, tạo PR, đổi nhánh, merge/rebase, stash, reset, clean, khôi phục file hay tải và chạy mã chưa được xem xét. Soạn migration và áp migration là hai lần duyệt. Trước lệnh ghi DB, xác nhận môi trường đích, tác động và cách phục hồi. Test ghi DB hoặc sinh snapshot/coverage cần có trong phạm vi đã duyệt.
 
+### Phối hợp backend, frontend và review
+
+- **Phạm vi mỗi phiên.** Backend phụ trách `server/` và hạ tầng DB đã duyệt. Frontend phụ trách `client/` và dùng mẫu UI được chủ repo chỉ định. Reviewer chỉ đọc và báo phát hiện theo file/dòng hoặc màn hình. Khi cần sửa hợp đồng API, tài liệu, CI hay cấu hình dùng chung, nêu tác động và để chủ repo giao một phiên phụ trách nhóm đó.
+- **Nhánh và worktree.** Khi hai phiên cùng viết, frontend dùng worktree riêng trên nhánh `feat/helpdesk-frontend` từ commit tích hợp đã chốt trên `feat/mvp-demo`. Trước khi ghi, xác nhận path của worktree, nhánh và HEAD. Tạo worktree, push, mở PR, cập nhật nhánh và tích hợp cần duyệt theo quy trình Git ở trên. Không chuyển thay đổi chưa commit, file env thật hoặc đưa worktree nào về trạng thái sạch bằng cách bỏ thay đổi của người khác.
+- **Bàn giao API.** Backend báo endpoint, method, vai trò, request, response, mã lỗi, commit và ca đã chạy. Frontend đối chiếu docs/05 với handler và test hiện có trước khi nối. Khi có lệch, ghi rõ màn hình, caller và hành vi bị ảnh hưởng, rồi xin duyệt thay đổi trước khi hai bên sửa phần phụ thuộc. UI có thể dựng bằng mock theo hợp đồng trong lúc chờ API, nhưng nghiệm thu tích hợp phải qua API thật.
+- **Môi trường kiểm.** Worktree tách cây mã nguồn. Các tiến trình vẫn có thể dùng chung cổng hoặc DB. Xác nhận API, cổng và DB đích trước khi chạy. Khi hai phiên cần ghi dữ liệu song song, dùng DB test cô lập đã duyệt hoặc chạy lần lượt. Frontend chỉ thao tác dữ liệu qua API trong lúc kiểm luồng.
+- **Tích hợp và CI.** Trình diff của nhánh frontend để review trước khi tích hợp vào `feat/mvp-demo`. Đối chiếu trigger workflow và SHA thực sự được kiểm trên PR, rồi xác nhận các job cần thiết đã chạy. Nếu thiếu trigger hoặc job frontend, phiên phụ trách CI trình thay đổi riêng. Sau khi tích hợp, kiểm một luồng UI → API → MySQL thật theo §8. Khi có conflict, báo đường dẫn, phần chồng lấn và người phụ trách trước khi xử lý.
+
 ## 3. Nguồn yêu cầu và cách giữ ngữ cảnh
 
 | Nguồn                                                                | Tra khi cần                                                         |
