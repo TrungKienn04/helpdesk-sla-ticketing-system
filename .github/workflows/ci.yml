@@ -55,3 +55,90 @@ jobs:
 
       - name: Test
         run: npm test
+
+  database:
+    name: Server migration and database tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CHECKPOINT_DISABLE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Start disposable MySQL
+        working-directory: .
+        run: |
+          set -euo pipefail
+          # Image lấy từ compose.yaml để chỉ ghim digest ở một nơi.
+          image="$(grep -oE 'mysql:[0-9.]+@sha256:[0-9a-f]{64}' compose.yaml)"
+          # Mật khẩu tạm cho riêng lần chạy này, được che trước khi dùng.
+          MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          DB_MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+          DB_APP_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::${MYSQL_ROOT_PASSWORD}"
+          echo "::add-mask::${DB_MIGRATOR_PASSWORD}"
+          echo "::add-mask::${DB_APP_PASSWORD}"
+          export MYSQL_ROOT_PASSWORD DB_MIGRATOR_PASSWORD DB_APP_PASSWORD
+          docker run -d --name helpdesk-db-ci --hostname helpdesk-db-disposable \
+            -p 127.0.0.1:3307:3306 \
+            -e MYSQL_ROOT_PASSWORD -e DB_MIGRATOR_PASSWORD -e DB_APP_PASSWORD \
+            -v "${GITHUB_WORKSPACE}/infra/mysql/init:/docker-entrypoint-initdb.d:ro" \
+            "${image}" \
+            --character-set-server=utf8mb4 \
+            --collation-server=utf8mb4_0900_ai_ci \
+            --default-time-zone=+00:00
+          {
+            echo "MIGRATE_DATABASE_URL=mysql://helpdesk_migrator:${DB_MIGRATOR_PASSWORD}@127.0.0.1:3307/helpdesk_test"
+            echo "TEST_DATABASE_URL=mysql://helpdesk_app:${DB_APP_PASSWORD}@127.0.0.1:3307/helpdesk_test"
+          } >> "${GITHUB_ENV}"
+
+      - name: Wait for MySQL
+        run: |
+          # Server tạm trong lúc init không mở TCP, nên ping TCP thành công nghĩa là init đã xong.
+          for attempt in $(seq 1 60); do
+            if docker exec helpdesk-db-ci mysqladmin ping --protocol=tcp -h 127.0.0.1 --silent; then
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' helpdesk-db-ci)" != "true" ]; then
+              break
+            fi
+            sleep 3
+          done
+          docker logs --tail 50 helpdesk-db-ci
+          exit 1
+
+      - name: Apply migrations
+        run: npx --no-install prisma migrate deploy
+
+      - name: Check migration status
+        run: npx --no-install prisma migrate status
+
+      - name: Check schema drift
+        run: npx --no-install prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+      - name: Database tests
+        run: npm run test:db
+        env:
+          TEST_DB_DISPOSABLE: "1"
+
+      - name: Remove disposable MySQL
+        if: always()
+        run: docker rm -f -v helpdesk-db-ci || true

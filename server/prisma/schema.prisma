@@ -1,8 +1,8 @@
 // Mô hình dữ liệu theo docs/04-data-model.md. URL kết nối của Prisma CLI nằm trong prisma.config.ts.
 //
-// Ba cột pendingMarker, activeMarker và openMarker phục vụ unique có điều kiện. Ở schema này
-// chúng mới là cột thường, nên ba unique tương ứng CHƯA có hiệu lực. Ràng buộc chỉ có hiệu lực
-// khi migration chuyển marker thành cột generated và được kiểm trên MySQL.
+// Ba cột pendingMarker, activeMarker và openMarker phục vụ unique có điều kiện. Migration khởi tạo
+// định nghĩa chúng là cột generated. Schema Prisma không biểu diễn được biểu thức generated, nên
+// khi soạn migration mới phải kiểm SQL không đổi marker thành cột thường.
 // Ứng dụng không ghi các cột marker.
 
 generator client {
@@ -167,7 +167,7 @@ model SlaPolicy {
   updatedByUserId            BigInt          @map("updated_by_user_id") @db.UnsignedBigInt
   createdAt                  DateTime        @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt                  DateTime        @updatedAt @map("updated_at") @db.DateTime(3)
-  // C08: GENERATED ALWAYS AS (IF(status = 'ACTIVE', 1, NULL)).
+  // Cột generated trong migration: IF(status = 'ACTIVE', 1, NULL).
   activeMarker               Int?            @map("active_marker") @db.UnsignedTinyInt
 
   createdBy       User                 @relation("SlaPolicyCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -257,7 +257,7 @@ model TicketClaimRequest {
   decisionReason   String?            @map("decision_reason") @db.Text
   createdAt        DateTime           @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt        DateTime           @updatedAt @map("updated_at") @db.DateTime(3)
-  // C08: GENERATED ALWAYS AS (IF(status = 'PENDING', 1, NULL)).
+  // Cột generated trong migration: IF(status = 'PENDING', 1, NULL).
   pendingMarker    Int?               @map("pending_marker") @db.UnsignedTinyInt
 
   ticket      Ticket                    @relation(fields: [ticketId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -348,7 +348,7 @@ model TicketSlaPause {
   resumedAt  DateTime? @map("resumed_at") @db.DateTime(3)
   createdAt  DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
-  // C08: GENERATED ALWAYS AS (IF(resumed_at IS NULL, 1, NULL)).
+  // Cột generated trong migration: IF(resumed_at IS NULL, 1, NULL).
   openMarker Int?      @map("open_marker") @db.UnsignedTinyInt
 
   slaCycle TicketSlaCycle @relation(fields: [slaCycleId], references: [id], onDelete: Restrict, onUpdate: Restrict)

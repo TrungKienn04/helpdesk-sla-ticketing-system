@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "test": "vitest run",
+    "test:db": "vitest run --config vitest.db.config.ts",
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",
     "db:check": "tsx --env-file-if-exists=.env scripts/check-db.ts"

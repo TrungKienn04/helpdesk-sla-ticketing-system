@@ -191,7 +191,7 @@ Các con số trong bảng là dữ liệu minh họa cho demo. Ví dụ mốc F
 | Tài liệu API                  | OpenAPI, Swagger UI                   | Mô tả hợp đồng API và thử endpoint.                                                         |
 | Quản lý mã nguồn              | Git, GitHub                           | Theo dõi thay đổi và trình bày dự án.                                                       |
 
-Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript, `tsx` và Prisma 7.10.1 cùng adapter MariaDB. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`) và hiện chỉ có endpoint `GET /api/v1/health`. Prisma đã có cấu hình và schema chưa có model, API chưa dùng database.
+Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript, `tsx` và Prisma 7.10.1 cùng adapter MariaDB. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`) và hiện chỉ có endpoint `GET /api/v1/health`. Prisma đã có cấu hình, schema 14 model và migration khởi tạo; API chưa dùng database.
 
 ## Kiến trúc và mô hình dữ liệu
 
@@ -274,7 +274,7 @@ helpdesk-sla-ticketing-system/
 
 ## Thiết lập và chạy dự án
 
-Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Chưa có model, migration, seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
+Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Chưa có seed hoặc manifest frontend để chạy thử toàn bộ ứng dụng.
 
 Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
 
@@ -296,7 +296,7 @@ Server nghe tại `127.0.0.1`, cổng 3000 hoặc theo biến môi trường `PO
 
 ### MySQL local
 
-> Đã kiểm trên Windows 11 với Docker Desktop và MySQL 8.4.13. CI Linux cho phần này còn chờ kết quả.
+> Đã kiểm trên Windows 11 với Docker Desktop và MySQL 8.4.13. Job CI `Server migration and database tests` áp migration và chạy test database trên MySQL 8.4.13 tạm thời. Để chạy test database trên máy, cần áp migration vào `helpdesk_test` trước.
 
 [compose.yaml](compose.yaml) chạy MySQL 8.4.13 tại `127.0.0.1:3307`. Khi volume còn trống, [script khởi tạo](infra/mysql/init/01-init.sh) tạo hai database `helpdesk_dev`, `helpdesk_test` và hai tài khoản: `helpdesk_migrator` cho Prisma CLI, `helpdesk_app` cho ứng dụng với quyền đọc, ghi dữ liệu.
 
@@ -321,6 +321,16 @@ Kết quả kiểm trên Windows ngày 05/12/2026:
 - Chưa kiểm: các nhánh lỗi của `db:check` về sai tài khoản, sai database, host ngoài loopback, và script khởi tạo trên máy chủ Linux.
 
 `docker compose down` dừng container và giữ dữ liệu. Thêm `-v` sẽ xóa volume cùng toàn bộ dữ liệu.
+
+#### Schema, migration và test database
+
+[Schema Prisma](server/prisma/schema.prisma) có 14 model. [Migration khởi tạo](server/prisma/migrations/20261205163645_init/migration.sql) đặt collation `utf8mb4_0900_ai_ci`, tạo ba cột generated cho ràng buộc duy nhất có điều kiện và 13 ràng buộc `CHECK`. Schema Prisma không biểu diễn được cột generated và `CHECK`.
+
+Kết quả diễn tập ngày 05/12/2026 trên container tạm MySQL 8.4.13: áp migration thành công, `prisma migrate diff` không báo khác biệt và 47/47 test database đạt, gồm ba ca tài khoản `helpdesk_app` bị từ chối DDL.
+
+`npm test` không gồm test database. `npm run test:db` cần `TEST_DATABASE_URL` riêng, đặt trong môi trường hoặc `server/.env.test`, và chỉ nhận `helpdesk_test` trên loopback với tài khoản `helpdesk_app`. Ba ca DDL chỉ chạy trên container dùng một lần.
+
+Trên Windows, chạy Vitest (`npm test`, `npm run test:db`) từ đường dẫn có ký tự ổ đĩa viết hoa, ví dụ `D:\...`. Khi thư mục làm việc viết thường `d:\...`, Vitest không nạp được file test.
 
 ### Quy trình đầy đủ dự kiến
 
