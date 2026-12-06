@@ -30,6 +30,12 @@ export interface AuthService {
   // Trả null khi thông tin đăng nhập sai. Bộ gọi phải đánh dấu lần sai cho limiter.
   login(email: string, password: string): Promise<LoginResult | null>;
   currentUser(userId: string, token: string): Promise<PublicUser>;
+  // Đổi fullName của tài khoản hiện tại, giữ authVersion. Ném 401 INVALID_TOKEN nếu tài khoản
+  // hoặc phiên bản đã đổi so với token.
+  updateProfile(userId: string, token: string, fullName: string): Promise<PublicUser>;
+  // Trả false khi mật khẩu hiện tại sai (bộ gọi đánh dấu lần sai cho limiter). Thành công khi đã
+  // ghi hash mới và tăng authVersion. Ném 401 INVALID_TOKEN nếu tài khoản hoặc phiên bản đã đổi.
+  changePassword(userId: string, token: string, currentPassword: string, newPassword: string): Promise<boolean>;
 }
 
 const toPublicUser = (user: PublicUser): PublicUser => ({
@@ -47,6 +53,15 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
   // Tạo ngay khi dựng service để lần đầu không chậm hơn các lần sau.
   const dummyHash = hashPassword(randomBytes(16).toString("hex"));
   dummyHash.catch(() => undefined);
+
+  const invalidToken = () => new AppError(401, "INVALID_TOKEN", "Token không hợp lệ hoặc đã hết hạn.");
+
+  // Xác minh lại chính token của request và đối chiếu danh tính với tài khoản đã qua middleware.
+  async function verifiedClaims(userId: string, token: string) {
+    const claims = await verifyAccessToken(token, config, now());
+    if (claims.userId !== userId) throw invalidToken();
+    return claims;
+  }
 
   return {
     async login(email, password) {
@@ -86,6 +101,32 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
         throw new AppError(401, "INVALID_TOKEN", "Token không hợp lệ hoặc đã hết hạn.");
       }
       return toPublicUser(profile);
+    },
+
+    async updateProfile(userId, token, fullName) {
+      const claims = await verifiedClaims(userId, token);
+      // Điều kiện ACTIVE và authVersion nằm ngay trong lệnh UPDATE, không dựa vào lần đọc của middleware.
+      const updated = await repository.updateFullName({ userId, authVersion: claims.authVersion, fullName });
+      if (!updated) throw invalidToken();
+      const profile = await repository.findProfileById(userId);
+      if (!profile) throw invalidToken();
+      return toPublicUser(profile);
+    },
+
+    async changePassword(userId, token, currentPassword, newPassword) {
+      const claims = await verifiedClaims(userId, token);
+      // Một lần đọc: hash dùng để xác minh và authVersion dùng để ghi có điều kiện lấy từ cùng bản ghi.
+      const record = await repository.findCredentialsById(userId);
+      if (!record || record.status !== "ACTIVE" || record.authVersion !== claims.authVersion) {
+        throw invalidToken();
+      }
+      if (!(await verifyPassword(currentPassword, record.passwordHash))) return false;
+
+      const passwordHash = await hashPassword(newPassword);
+      const changed = await repository.changePassword({ userId, authVersion: record.authVersion, passwordHash });
+      // Không có dòng khớp: request khác đã đổi phiên bản hoặc tài khoản bị vô hiệu hóa trong lúc băm.
+      if (!changed) throw invalidToken();
+      return true;
     },
   };
 }

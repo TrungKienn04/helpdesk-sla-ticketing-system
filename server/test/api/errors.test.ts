@@ -19,6 +19,9 @@ const testDeps: AppDeps = {
     findLoginRecordByEmail: async () => null,
     findProfileById: async () => null,
     findAccount: async () => null,
+    findCredentialsById: async () => null,
+    updateFullName: async () => false,
+    changePassword: async () => false,
   },
 };
 

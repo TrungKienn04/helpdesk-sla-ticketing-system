@@ -72,6 +72,9 @@ function repository(): AuthRepository {
       const found = byId(id);
       return found && { id: found.id, role: found.role, status: found.status, authVersion: found.authVersion };
     },
+    findCredentialsById: async () => null,
+    updateFullName: async () => false,
+    changePassword: async () => false,
   };
 }
 
