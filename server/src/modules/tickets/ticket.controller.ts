@@ -3,7 +3,7 @@ import type { RequestHandler } from "express";
 import { getAuth } from "../../shared/auth/authenticate.js";
 import { toAdminTicketDetail, toTicketDetail, toTicketSummary } from "./ticket.mapper.js";
 import type { TicketListQuery } from "./ticket.repository.js";
-import type { CreateTicketInput, TicketService } from "./ticket.service.js";
+import type { AcceptTicketInput, CreateTicketInput, TicketService } from "./ticket.service.js";
 
 export function createTicketController(service: TicketService) {
   const create: RequestHandler = async (req, res) => {
@@ -38,5 +38,13 @@ export function createTicketController(service: TicketService) {
     res.status(200).json({ data: toAdminTicketDetail(record) });
   };
 
-  return { create, get, list, reject };
+  const accept: RequestHandler = async (req, res) => {
+    const auth = getAuth(res);
+    const { ticketId } = res.locals.params as { ticketId: string };
+    // Body đã qua validateBody: strict, lý do (nếu có) đã trim và tối đa 4000 code point.
+    const record = await service.acceptTicket(auth, ticketId, req.body as AcceptTicketInput);
+    res.status(200).json({ data: toAdminTicketDetail(record) });
+  };
+
+  return { create, get, list, reject, accept };
 }

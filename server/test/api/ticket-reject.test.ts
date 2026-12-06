@@ -105,6 +105,15 @@ const repository: TicketRepository = {
         recorded.push(input);
         return rejectedRecord(input.ticketId, input);
       },
+      async lockTicketForDecision() {
+        throw new Error("Reject không được khóa ticket theo đường Accept.");
+      },
+      async findIntakeProposal() {
+        throw new Error("Reject không được đọc đề xuất theo đường Accept.");
+      },
+      async recordAcceptance() {
+        throw new Error("Reject không được ghi kết quả Accept.");
+      },
     };
     return run(ops);
   },

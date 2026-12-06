@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import type { AcceptanceMessages, SlaProposal } from "../sla/sla-decision.js";
 import type { Priority } from "../sla/sla-options.js";
 import { type ActiveSlaPolicy, findActivePolicy } from "../sla/sla.repository.js";
 import type { IntakeStatus, ProcessingStatus, TicketRecord, TicketSummaryRecord } from "./ticket.mapper.js";
@@ -60,6 +61,36 @@ export interface TicketOps {
   ticketExists(ticketId: string): Promise<boolean>;
   // Chỉ gọi sau rejectIfPending thành công. Ghi review, event, notification rồi đọc lại chi tiết, theo đúng thứ tự đó.
   recordRejection(input: RejectionRecord): Promise<TicketRecord>;
+  // Accept: khóa hàng ticket bằng SELECT ... FOR UPDATE (đọc bản mới nhất đã commit, không phải snapshot).
+  // null khi ticket không tồn tại. Phải là lần truy cập ticket đầu tiên, trước khi đọc review.
+  lockTicketForDecision(ticketId: string): Promise<LockedTicket | null>;
+  // Đề xuất gốc của Customer. Chỉ gọi sau lockTicketForDecision.
+  findIntakeProposal(ticketId: string): Promise<SlaProposal | null>;
+  // Chỉ gọi sau khi service đã quyết định xong. Cập nhật có điều kiện PENDING_REVIEW trong MỘT lệnh, rồi ghi
+  // review, hai SLA cycle, event, notification và đọc lại chi tiết, theo đúng thứ tự đó.
+  // Trả null (chưa ghi gì) khi cập nhật có điều kiện không khớp dòng nào.
+  recordAcceptance(input: AcceptanceRecord): Promise<TicketRecord | null>;
+}
+
+export interface LockedTicket {
+  requesterId: string;
+  intakeStatus: IntakeStatus;
+}
+
+// Mọi thời điểm của thao tác là cùng một giá trị acceptedAt do service lấy một lần.
+export interface AcceptanceRecord {
+  ticketId: string;
+  requesterId: string;
+  adminId: string;
+  acceptedAt: Date;
+  priority: Priority;
+  slaPolicyId: string;
+  firstResponseTargetMinutes: number;
+  resolutionTargetMinutes: number;
+  firstResponseDueAt: Date;
+  resolutionDueAt: Date;
+  adjustmentReason: string | null;
+  messages: AcceptanceMessages;
 }
 
 export interface RejectionRecord {
@@ -292,6 +323,104 @@ function createOps(tx: Prisma.TransactionClient): TicketOps {
       const row = await tx.ticket.findUniqueOrThrow({ where: { id: ticketId }, include: detailInclude });
       const record = toRecord(row);
       if (!record) throw new Error("Thiếu bản ghi xét duyệt của ticket vừa từ chối.");
+      return record;
+    },
+
+    async lockTicketForDecision(ticketId) {
+      // ID bind tham số. CAST sang CHAR để kiểu trả về không phụ thuộc cách driver đọc BIGINT UNSIGNED và ENUM.
+      const rows = await tx.$queryRaw<{ requesterId: string; intakeStatus: IntakeStatus }[]>`
+        SELECT CAST(requester_id AS CHAR) AS requesterId, CAST(intake_status AS CHAR) AS intakeStatus
+        FROM tickets WHERE id = ${BigInt(ticketId)} FOR UPDATE`;
+      const row = rows[0];
+      return row ? { requesterId: row.requesterId, intakeStatus: row.intakeStatus } : null;
+    },
+
+    async findIntakeProposal(ticketId) {
+      const review = await tx.ticketIntakeReview.findUnique({ where: { ticketId: BigInt(ticketId) } });
+      if (!review) return null;
+      return {
+        priority: review.proposedPriority,
+        firstResponseTargetMinutes: review.proposedFirstResponseTargetMinutes,
+        resolutionTargetMinutes: review.proposedResolutionTargetMinutes,
+      };
+    },
+
+    async recordAcceptance(input) {
+      const ticketId = BigInt(input.ticketId);
+      const adminId = BigInt(input.adminId);
+      const at = input.acceptedAt;
+
+      // Một lệnh ghi đủ mọi trường bắt buộc của ACCEPTED/OPEN (CHECK tickets_intake_fields_chk và tickets_intake_refs_chk).
+      const { count } = await tx.ticket.updateMany({
+        where: { id: ticketId, intakeStatus: "PENDING_REVIEW" },
+        data: {
+          intakeStatus: "ACCEPTED",
+          processingStatus: "OPEN",
+          priority: input.priority,
+          slaPolicyId: BigInt(input.slaPolicyId),
+          firstResponseTargetMinutes: input.firstResponseTargetMinutes,
+          resolutionTargetMinutes: input.resolutionTargetMinutes,
+          acceptedAt: at,
+          updatedAt: at,
+        },
+      });
+      if (count !== 1) return null;
+
+      // Không ghi các cột proposed_*: đề xuất gốc giữ nguyên.
+      await tx.ticketIntakeReview.update({
+        where: { ticketId },
+        data: { reviewedByUserId: adminId, reviewedAt: at, adjustmentReason: input.adjustmentReason, updatedAt: at },
+      });
+
+      const cycle = (
+        slaType: "FIRST_RESPONSE" | "RESOLUTION",
+        targetMinutes: number,
+        dueAt: Date,
+      ) =>
+        tx.ticketSlaCycle.create({
+          data: {
+            ticketId,
+            slaType,
+            cycleNumber: 1,
+            targetMinutes,
+            startedAt: at,
+            dueAt,
+            status: "ACTIVE",
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+      await cycle("FIRST_RESPONSE", input.firstResponseTargetMinutes, input.firstResponseDueAt);
+      await cycle("RESOLUTION", input.resolutionTargetMinutes, input.resolutionDueAt);
+
+      await tx.ticketEvent.create({
+        data: {
+          ticketId,
+          actorUserId: adminId,
+          eventType: input.messages.eventType,
+          visibility: "CUSTOMER_VISIBLE",
+          beforeData: input.messages.event.beforeData,
+          afterData: input.messages.event.afterData,
+          metadata: input.messages.event.metadata,
+          createdAt: at,
+        },
+      });
+
+      await tx.userNotification.create({
+        data: {
+          recipientUserId: BigInt(input.requesterId),
+          ticketId,
+          eventType: input.messages.eventType,
+          title: input.messages.notification.title,
+          body: input.messages.notification.body,
+          payload: input.messages.notification.payload as Prisma.InputJsonObject,
+          createdAt: at,
+        },
+      });
+
+      const row = await tx.ticket.findUniqueOrThrow({ where: { id: ticketId }, include: detailInclude });
+      const record = toRecord(row);
+      if (!record) throw new Error("Thiếu bản ghi xét duyệt của ticket vừa chấp nhận.");
       return record;
     },
   };

@@ -36,6 +36,13 @@ const rejectTicketBody = z.strictObject({
   rejectionReason: boundedText(1000),
 });
 
+// docs/05 mục 1: lý do tối đa 4.000 ký tự. Lý do được lưu và hiển thị cho Customer trong thông báo.
+const acceptTicketBody = z.strictObject({
+  priority: z.enum(PRIORITIES),
+  slaDecision: z.enum(["PROPOSED", "DEFAULT"]),
+  adjustmentReason: boundedText(4000).optional(),
+});
+
 const ticketParams = z.strictObject({
   ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
 });
@@ -134,6 +141,14 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
     validateParams(ticketParams),
     validateBody(rejectTicketBody),
     controller.reject,
+  );
+  router.post(
+    "/:ticketId/accept",
+    authenticate,
+    requireRole("ADMIN"),
+    validateParams(ticketParams),
+    validateBody(acceptTicketBody),
+    controller.accept,
   );
   return router;
 }

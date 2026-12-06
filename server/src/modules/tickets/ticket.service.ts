@@ -1,5 +1,12 @@
 import type { AuthContext } from "../../shared/auth/authenticate.js";
 import { AppError } from "../../shared/errors.js";
+import {
+  type SlaDecisionChoice,
+  buildAcceptanceMessages,
+  checkAdjustmentReason,
+  computeDueAt,
+  decideTargets,
+} from "../sla/sla-decision.js";
 import { type Priority, isAllowedTarget } from "../sla/sla-options.js";
 import type { TicketRecord } from "./ticket.mapper.js";
 import type { TicketListQuery, TicketPage, TicketRepository } from "./ticket.repository.js";
@@ -39,6 +46,16 @@ export interface TicketService {
   listTickets(auth: AuthContext, query: TicketListQuery): Promise<TicketPage>;
   // Chỉ Admin, chỉ từ PENDING_REVIEW (docs/04 mục 8.3). Không tồn tại: 404. Đã xét duyệt: 409 STATE_CONFLICT.
   rejectTicket(auth: AuthContext, ticketId: string, rejectionReason: string): Promise<TicketRecord>;
+  // Chỉ Admin, chỉ từ PENDING_REVIEW (docs/04 mục 8.2). Thứ tự: khóa ticket (404/409) → policy → quyết định SLA
+  // → lý do → hạn → ghi. Mọi lỗi 422 xảy ra trước lần ghi đầu tiên.
+  acceptTicket(auth: AuthContext, ticketId: string, input: AcceptTicketInput): Promise<TicketRecord>;
+}
+
+export interface AcceptTicketInput {
+  priority: Priority;
+  slaDecision: SlaDecisionChoice;
+  // Đã trim và có từ 1 đến 4000 code point khi có mặt.
+  adjustmentReason?: string;
 }
 
 const notFound = () => new AppError(404, "NOT_FOUND", "Không tìm thấy ticket.");
@@ -119,6 +136,82 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
           rejectionReason,
           decidedAt,
         });
+      });
+    },
+
+    async acceptTicket(auth, ticketId, input) {
+      if (auth.role !== "ADMIN") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      return repository.inTransaction(async (ops) => {
+        // 1. Khóa ticket trước mọi truy cập khác. Không có dòng: 404. Đã xét duyệt: 409.
+        const locked = await ops.lockTicketForDecision(ticketId);
+        if (!locked) throw notFound();
+        if (locked.intakeStatus !== "PENDING_REVIEW") throw new AppError(409, "STATE_CONFLICT", "Ticket đã được xét duyệt.");
+
+        // 2. Đề xuất gốc, đọc sau khóa ticket (cùng thứ tự ticket → review với Reject).
+        const proposal = await ops.findIntakeProposal(ticketId);
+        if (!proposal) throw new Error("Thiếu bản ghi xét duyệt của ticket.");
+
+        // 3. Policy ACTIVE của Priority cuối, đọc trong giao dịch. Quyết định chốt theo bản đọc này: nếu policy đổi
+        // sau lần đọc, ticket vẫn giữ số phút và sla_policy_id của bản đã đọc (policy không bị xóa, chỉ INACTIVE).
+        const policy = await ops.findActiveSlaPolicy(input.priority);
+        if (!policy) {
+          throw new AppError(422, "VALIDATION_ERROR", "Không thể chấp nhận: Priority chưa có cấu hình SLA đang hoạt động.", [
+            { field: "priority", message: "Priority chưa có cấu hình SLA đang hoạt động." },
+          ]);
+        }
+
+        // 4. Quyết định SLA rồi kiểm lý do.
+        const { targets, adjusted } = decideTargets({
+          choice: input.slaDecision,
+          priority: input.priority,
+          proposal,
+          policy,
+        });
+        const reasonProblem = checkAdjustmentReason(adjusted, input.adjustmentReason);
+        if (reasonProblem) {
+          throw new AppError(422, "VALIDATION_ERROR", "Dữ liệu gửi lên không hợp lệ.", [reasonProblem]);
+        }
+
+        // 5. acceptedAt lấy đúng một lần, SAU khi đã giữ được khóa ticket và qua mọi kiểm tra ở bước 1-4, ngay trước
+        // khi tính hạn. Cùng một giá trị cho accepted_at, reviewed_at, hai started_at, nền của hai due_at, event và
+        // notification, nên không bị lệch bởi thời gian chờ khóa. Hạn phải vừa DATETIME(3), kiểm trước khi ghi.
+        const acceptedAt = now();
+        const firstResponseDueAt = computeDueAt(acceptedAt, targets.firstResponseTargetMinutes);
+        const resolutionDueAt = computeDueAt(acceptedAt, targets.resolutionTargetMinutes);
+        if (!firstResponseDueAt || !resolutionDueAt) {
+          throw new AppError(422, "VALIDATION_ERROR", "Không thể chấp nhận: thời hạn SLA vượt giới hạn lưu trữ.", [
+            { field: "priority", message: "Cấu hình SLA của Priority cho thời hạn vượt giới hạn lưu trữ." },
+          ]);
+        }
+
+        const adjustmentReason = adjusted ? (input.adjustmentReason ?? null) : null;
+        const confirmed = { priority: input.priority, ...targets };
+        const record = await ops.recordAcceptance({
+          ticketId,
+          requesterId: locked.requesterId,
+          adminId: auth.userId,
+          acceptedAt,
+          priority: input.priority,
+          slaPolicyId: policy.id,
+          firstResponseTargetMinutes: targets.firstResponseTargetMinutes,
+          resolutionTargetMinutes: targets.resolutionTargetMinutes,
+          firstResponseDueAt,
+          resolutionDueAt,
+          adjustmentReason,
+          messages: buildAcceptanceMessages({
+            ticketId,
+            decidedAt: acceptedAt,
+            slaDecision: input.slaDecision,
+            slaPolicyId: policy.id,
+            proposal,
+            confirmed,
+            adjusted,
+            adjustmentReason,
+          }),
+        });
+        // Cập nhật có điều kiện không khớp dòng nào dù đã giữ khóa: trạng thái đã đổi, coi là xung đột.
+        if (!record) throw new AppError(409, "STATE_CONFLICT", "Ticket đã được xét duyệt.");
+        return record;
       });
     },
   };

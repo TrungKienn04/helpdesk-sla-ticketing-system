@@ -92,6 +92,16 @@ const repository: TicketRepository = {
       async recordRejection() {
         throw new Error("Test tạo ticket không được từ chối ticket.");
       },
+      // Luồng accept được kiểm ở ticket-accept.test.ts.
+      async lockTicketForDecision() {
+        throw new Error("Test tạo ticket không được chấp nhận ticket.");
+      },
+      async findIntakeProposal() {
+        throw new Error("Test tạo ticket không được chấp nhận ticket.");
+      },
+      async recordAcceptance() {
+        throw new Error("Test tạo ticket không được chấp nhận ticket.");
+      },
     };
     return run(ops);
   },
