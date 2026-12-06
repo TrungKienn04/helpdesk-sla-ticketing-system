@@ -4,10 +4,11 @@ import { z } from "zod";
 import type { AuthConfig } from "../../config/auth-env.js";
 import { type FindAccount, createAuthenticate, requireRole } from "../../shared/auth/authenticate.js";
 import { parseId } from "../../shared/ids.js";
-import { validateBody, validateParams } from "../../shared/validate.js";
+import { validateBody, validateParams, validateQuery } from "../../shared/validate.js";
 import { PRIORITIES } from "../sla/sla-options.js";
 import { createTicketController } from "./ticket.controller.js";
-import type { TicketRepository } from "./ticket.repository.js";
+import type { IntakeStatus, ProcessingStatus } from "./ticket.mapper.js";
+import { TICKET_SORTS, type TicketListQuery, type TicketRepository } from "./ticket.repository.js";
 import { createTicketService } from "./ticket.service.js";
 
 // Giới hạn theo docs/05 mục 1. Trim trước, đếm theo code point cho khớp độ dài cột MySQL.
@@ -34,6 +35,68 @@ const ticketParams = z.strictObject({
   ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
 });
 
+const INTAKE_STATUSES = ["PENDING_REVIEW", "ACCEPTED", "REJECTED"] as const satisfies readonly IntakeStatus[];
+const PROCESSING_STATUSES = [
+  "OPEN",
+  "IN_PROGRESS",
+  "WAITING_FOR_CUSTOMER",
+  "RESOLVED",
+  "CLOSED",
+] as const satisfies readonly ProcessingStatus[];
+
+const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 100;
+// Giới hạn kỹ thuật, không phải trần nghiệp vụ: offset phải vừa số nguyên 32 bit có dấu để Prisma nhận
+// làm skip. Giả định này chưa được kiểm trên MySQL thật.
+const MAX_OFFSET = 2_147_483_647;
+
+// Query string luôn là chuỗi. Chỉ nhận chữ số thập phân, không dùng coerce để "", "1e1", " 5" không lọt qua.
+const queryNumber = z
+  .string()
+  .regex(/^\d+$/)
+  .transform((value) => Number(value));
+
+const searchText = z
+  .string()
+  .refine((value) => [...value.trim()].length <= 200, { error: "Tối đa 200 ký tự." })
+  .transform((value) => value.trim());
+
+const listTicketsQuery = z
+  .strictObject({
+    page: queryNumber.optional(),
+    pageSize: queryNumber.optional(),
+    q: searchText.optional(),
+    intakeStatus: z.enum(INTAKE_STATUSES).optional(),
+    processingStatus: z.enum(PROCESSING_STATUSES).optional(),
+    priority: z.enum(PRIORITIES).optional(),
+    sort: z.enum(TICKET_SORTS).optional(),
+  })
+  .superRefine((value, ctx) => {
+    const page = value.page ?? 1;
+    const pageSize = value.pageSize ?? DEFAULT_PAGE_SIZE;
+    const pageOk = Number.isSafeInteger(page) && page >= 1;
+    const pageSizeOk = Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= MAX_PAGE_SIZE;
+    if (!pageOk) ctx.addIssue({ code: "custom", path: ["page"], message: "Phải là số nguyên từ 1." });
+    if (!pageSizeOk) {
+      ctx.addIssue({ code: "custom", path: ["pageSize"], message: `Phải là số nguyên từ 1 đến ${MAX_PAGE_SIZE}.` });
+    }
+    // Tích có thể vượt số nguyên an toàn khi page rất lớn; so sánh với MAX_OFFSET vẫn đúng vì số thực không tràn.
+    if (pageOk && pageSizeOk && (page - 1) * pageSize > MAX_OFFSET) {
+      ctx.addIssue({ code: "custom", path: ["page"], message: "Số trang vượt phạm vi cho phép." });
+    }
+  })
+  .transform(
+    (value): TicketListQuery => ({
+      page: value.page ?? 1,
+      pageSize: value.pageSize ?? DEFAULT_PAGE_SIZE,
+      sort: value.sort ?? "createdAt:desc",
+      ...(value.q && { q: value.q }),
+      ...(value.intakeStatus && { intakeStatus: value.intakeStatus }),
+      ...(value.processingStatus && { processingStatus: value.processingStatus }),
+      ...(value.priority && { priority: value.priority }),
+    }),
+  );
+
 export interface TicketRouterDeps {
   config: AuthConfig;
   findAccount: FindAccount;
@@ -49,6 +112,8 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
   const router = express.Router();
   // Thứ tự: xác thực → vai trò → validation → service.
   router.post("/", authenticate, requireRole("CUSTOMER"), validateBody(createTicketBody), controller.create);
+  // Tạm thời chỉ Admin (hàng đợi xét duyệt). Customer và Agent nhận 403 trước khi validate query.
+  router.get("/", authenticate, requireRole("ADMIN"), validateQuery(listTicketsQuery), controller.list);
   // Agent qua cổng vai trò rồi nhận 404 ở service, vì phạm vi đọc của Agent thuộc nhóm xét duyệt, phân công.
   router.get(
     "/:ticketId",

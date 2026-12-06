@@ -2,7 +2,7 @@ import type { AuthContext } from "../../shared/auth/authenticate.js";
 import { AppError } from "../../shared/errors.js";
 import { type Priority, isAllowedTarget } from "../sla/sla-options.js";
 import type { TicketRecord } from "./ticket.mapper.js";
-import type { TicketRepository } from "./ticket.repository.js";
+import type { TicketListQuery, TicketPage, TicketRepository } from "./ticket.repository.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -35,6 +35,8 @@ export interface TicketService {
   createTicket(customerId: string, input: CreateTicketInput): Promise<TicketRecord>;
   // Customer chỉ đọc ticket của mình. Agent chưa có quyền đọc trong phạm vi này nên luôn nhận 404.
   getTicket(auth: AuthContext, ticketId: string): Promise<TicketRecord>;
+  // Tạm thời chỉ Admin. Customer và Agent nhận 403 cho đến khi nhóm danh sách theo quyền của họ được duyệt.
+  listTickets(auth: AuthContext, query: TicketListQuery): Promise<TicketPage>;
 }
 
 const notFound = () => new AppError(404, "NOT_FOUND", "Không tìm thấy ticket.");
@@ -89,6 +91,12 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
       const record = await repository.findDetail(ticketId, auth.role === "CUSTOMER" ? auth.userId : undefined);
       if (!record) throw notFound();
       return record;
+    },
+
+    async listTickets(auth, query) {
+      // Route đã chặn vai trò. Kiểm lại ở đây để phạm vi đọc không phụ thuộc vào cấu hình route.
+      if (auth.role !== "ADMIN") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      return repository.findPage({ kind: "ALL" }, query);
     },
   };
 }

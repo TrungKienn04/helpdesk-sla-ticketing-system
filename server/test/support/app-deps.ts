@@ -11,6 +11,9 @@ export const unusedTicketRepository: TicketRepository = {
     throw new Error("Test này không được ghi ticket.");
   },
   findDetail: async () => null,
+  findPage: async () => {
+    throw new Error("Test này không được liệt kê ticket.");
+  },
 };
 
 export const unusedDeps = {

@@ -90,6 +90,11 @@ const repository: TicketRepository = {
     const record = records.get(ticketId);
     return record && (requesterId === undefined || record.requesterId === requesterId) ? record : null;
   },
+  // Danh sách được kiểm ở ticket-list.test.ts. Ở đây chỉ để thỏa kiểu và bắt lời gọi ngoài ý muốn.
+  async findPage() {
+    calls.push("findPage");
+    return { items: [], total: 0 };
+  },
 };
 
 function pendingRecord(id: string, input: NewPendingTicket): TicketRecord {

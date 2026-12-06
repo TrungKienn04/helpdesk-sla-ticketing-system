@@ -1,7 +1,30 @@
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import type { Priority } from "../sla/sla-options.js";
 import { type ActiveSlaPolicy, findActivePolicy } from "../sla/sla.repository.js";
-import type { TicketRecord } from "./ticket.mapper.js";
+import type { IntakeStatus, ProcessingStatus, TicketRecord, TicketSummaryRecord } from "./ticket.mapper.js";
+
+export const TICKET_SORTS = ["createdAt:desc", "createdAt:asc", "updatedAt:desc", "updatedAt:asc"] as const;
+export type TicketSort = (typeof TICKET_SORTS)[number];
+
+// Đã validate ở route: page và pageSize là số nguyên dương, offset nằm trong phạm vi kỹ thuật.
+export interface TicketListQuery {
+  page: number;
+  pageSize: number;
+  sort: TicketSort;
+  q?: string;
+  intakeStatus?: IntakeStatus;
+  processingStatus?: ProcessingStatus;
+  priority?: Priority;
+}
+
+// Phạm vi đọc do service quyết định từ vai trò. Nhóm này chỉ có Admin.
+// Customer (requesterId) và Agent (được giao hoặc ACCEPTED/OPEN chưa giao) sẽ thêm nhánh vào buildWhere.
+export type TicketListScope = { kind: "ALL" };
+
+export interface TicketPage {
+  items: TicketSummaryRecord[];
+  total: number;
+}
 
 export interface ProjectForCustomer {
   id: string;
@@ -37,6 +60,54 @@ export interface TicketRepository {
   inTransaction<T>(run: (ops: TicketOps) => Promise<T>): Promise<T>;
   // requesterId có giá trị thì lọc theo chủ sở hữu ngay trong truy vấn. Bỏ trống là phạm vi Admin.
   findDetail(ticketId: string, requesterId?: string): Promise<TicketRecord | null>;
+  // Danh sách và tổng dùng chung một điều kiện lọc (quyền + bộ lọc) và cùng một snapshot.
+  findPage(scope: TicketListScope, query: TicketListQuery): Promise<TicketPage>;
+}
+
+const summarySelect = {
+  id: true,
+  subject: true,
+  intakeStatus: true,
+  processingStatus: true,
+  priority: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.TicketSelect;
+
+// Danh sách cho phép: client chỉ chọn một khóa, không bao giờ truyền tên cột. Id cùng chiều để phá hòa.
+const ORDER_BY: Record<TicketSort, Prisma.TicketOrderByWithRelationInput[]> = {
+  "createdAt:desc": [{ createdAt: "desc" }, { id: "desc" }],
+  "createdAt:asc": [{ createdAt: "asc" }, { id: "asc" }],
+  "updatedAt:desc": [{ updatedAt: "desc" }, { id: "desc" }],
+  "updatedAt:asc": [{ updatedAt: "asc" }, { id: "asc" }],
+};
+
+// Prisma `contains` không escape ký tự wildcard của LIKE, nên `%` và `_` trong q sẽ khớp như wildcard.
+// Thêm `\` trước `\`, `%` và `_` để q được tìm như chuỗi con theo nghĩa đen (MySQL dùng `\` làm escape mặc định).
+function escapeLikeLiteral(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+function scopeFilter(scope: TicketListScope): Prisma.TicketWhereInput {
+  switch (scope.kind) {
+    case "ALL":
+      return {};
+  }
+}
+
+// Một nơi duy nhất dựng điều kiện lọc cho cả findMany lẫn count.
+function buildWhere(scope: TicketListScope, query: TicketListQuery): Prisma.TicketWhereInput {
+  return {
+    AND: [
+      scopeFilter(scope),
+      {
+        ...(query.intakeStatus && { intakeStatus: query.intakeStatus }),
+        ...(query.processingStatus && { processingStatus: query.processingStatus }),
+        ...(query.priority && { priority: query.priority }),
+        ...(query.q !== undefined && { subject: { contains: escapeLikeLiteral(query.q) } }),
+      },
+    ],
+  };
 }
 
 const detailInclude = {
@@ -168,6 +239,25 @@ export function createTicketRepository(prisma: Pick<PrismaClient, "$transaction"
         include: detailInclude,
       });
       return row && toRecord(row);
+    },
+
+    async findPage(scope, query) {
+      const where = buildWhere(scope, query);
+      // RepeatableRead để count và findMany đọc cùng một snapshot, total không lệch với trang vừa lấy.
+      const [total, rows] = await prisma.$transaction(
+        [
+          prisma.ticket.count({ where }),
+          prisma.ticket.findMany({
+            where,
+            orderBy: ORDER_BY[query.sort],
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            select: summarySelect,
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
+      return { total, items: rows.map((row) => ({ ...row, id: String(row.id) })) };
     },
   };
 }

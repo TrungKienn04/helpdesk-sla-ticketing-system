@@ -1,7 +1,8 @@
 import type { RequestHandler } from "express";
 
 import { getAuth } from "../../shared/auth/authenticate.js";
-import { toAdminTicketDetail, toTicketDetail } from "./ticket.mapper.js";
+import { toAdminTicketDetail, toTicketDetail, toTicketSummary } from "./ticket.mapper.js";
+import type { TicketListQuery } from "./ticket.repository.js";
 import type { CreateTicketInput, TicketService } from "./ticket.service.js";
 
 export function createTicketController(service: TicketService) {
@@ -18,5 +19,15 @@ export function createTicketController(service: TicketService) {
     res.status(200).json({ data: auth.role === "ADMIN" ? toAdminTicketDetail(record) : toTicketDetail(record) });
   };
 
-  return { create, get };
+  const list: RequestHandler = async (_req, res) => {
+    const auth = getAuth(res);
+    const query = res.locals.query as TicketListQuery;
+    const { items, total } = await service.listTickets(auth, query);
+    res.status(200).json({
+      data: items.map(toTicketSummary),
+      pagination: { page: query.page, pageSize: query.pageSize, total },
+    });
+  };
+
+  return { create, get, list };
 }

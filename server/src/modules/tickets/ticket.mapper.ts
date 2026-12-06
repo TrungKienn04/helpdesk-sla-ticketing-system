@@ -74,6 +74,22 @@ export interface TicketDetail {
   }[];
 }
 
+// Phần chung của ticket theo docs/05 mục 10 (TicketSummary). Dùng cho danh sách.
+export interface TicketSummaryRecord {
+  id: string;
+  subject: string;
+  intakeStatus: IntakeStatus;
+  processingStatus: ProcessingStatus | null;
+  priority: Priority | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type TicketSummary = Omit<TicketSummaryRecord, "createdAt" | "updatedAt"> & {
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AdminTicketDetail = Omit<TicketDetail, "review"> & {
   requesterId: string;
   assignedAgentId: string | null;
@@ -130,6 +146,19 @@ export function toTicketDetail(record: TicketRecord): TicketDetail {
       completedAt: isoOrNull(cycle.completedAt),
       breachedAt: isoOrNull(cycle.breachedAt),
     })),
+  };
+}
+
+// Chọn đúng 7 trường theo danh sách cho phép, không trải nguyên bản ghi.
+export function toTicketSummary(record: TicketSummaryRecord): TicketSummary {
+  return {
+    id: record.id,
+    subject: record.subject,
+    intakeStatus: record.intakeStatus,
+    processingStatus: record.processingStatus,
+    priority: record.priority,
+    createdAt: iso(record.createdAt),
+    updatedAt: iso(record.updatedAt),
   };
 }
 
