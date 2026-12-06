@@ -95,29 +95,50 @@ const expectInvalidToken = (response: request.Response) => {
 };
 
 describe("PATCH /auth/me trên MySQL thật", () => {
-  it.each(["CUSTOMER", "AGENT", "ADMIN"] as const)("%s đổi fullName, giữ phiên và auth_version", async (role) => {
-    await inRollback(client, async (tx) => {
-      const account = await createAccount(tx, role);
-      const app = appOn(tx);
-      const token = await loginToken(app, account.email);
+  it.each(["CUSTOMER", "AGENT", "ADMIN"] as const)(
+    "%s đổi fullName, tăng auth_version một lần, token cũ bị từ chối, đăng nhập lại cho token mới đọc được tên mới",
+    async (role) => {
+      await inRollback(client, async (tx) => {
+        const account = await createAccount(tx, role);
+        const app = appOn(tx);
+        const token = await loginToken(app, account.email);
+        expect(decodeJwt(token).authVersion).toBe(0);
 
-      const response = await patchMe(app, token, { fullName: "  Tên Mới Được Trim  " });
+        const response = await patchMe(app, token, { fullName: "  Tên Mới Được Trim  " });
 
-      expect(response.status).toBe(200);
-      expect(response.headers["cache-control"]).toBe("no-store");
-      expect(response.body.data).toEqual({
-        id: account.id,
-        fullName: "Tên Mới Được Trim",
-        email: account.email,
-        role,
+        expect(response.status).toBe(200);
+        expect(response.headers["cache-control"]).toBe("no-store");
+        expect(response.body.data).toEqual({
+          id: account.id,
+          fullName: "Tên Mới Được Trim",
+          email: account.email,
+          role,
+        });
+        expect(response.body.data.accessToken).toBeUndefined();
+        const stored = await row(tx, account.id);
+        expect(stored.fullName).toBe("Tên Mới Được Trim");
+        expect(stored.authVersion).toBe(1);
+        // Hash mật khẩu giữ nguyên: đổi tên không đụng tới mật khẩu.
+        expect(stored.passwordHash).toBe(passwordHash);
+
+        // Token cũ bị từ chối ở cả đọc lẫn ghi, và lần ghi bị từ chối không tăng phiên bản.
+        expectInvalidToken(await me(app, token));
+        expectInvalidToken(await patchMe(app, token, { fullName: "Tên Khác" }));
+        const afterRejected = await row(tx, account.id);
+        expect(afterRejected).toMatchObject({ fullName: "Tên Mới Được Trim", authVersion: 1, passwordHash });
+
+        // Đăng nhập lại bằng mật khẩu hiện tại cho token mang phiên bản mới và đọc được tên mới.
+        const relogin = await login(app, account.email, CURRENT);
+        expect(relogin.status).toBe(200);
+        expect(relogin.body.data.user.fullName).toBe("Tên Mới Được Trim");
+        const newToken = relogin.body.data.accessToken as string;
+        expect(decodeJwt(newToken).authVersion).toBe(1);
+        const profile = await me(app, newToken);
+        expect(profile.status).toBe(200);
+        expect(profile.body.data.fullName).toBe("Tên Mới Được Trim");
       });
-      const stored = await row(tx, account.id);
-      expect(stored.fullName).toBe("Tên Mới Được Trim");
-      expect(stored.authVersion).toBe(0);
-      expect(stored.passwordHash).toBe(passwordHash);
-      expect((await me(app, token)).body.data.fullName).toBe("Tên Mới Được Trim");
-    });
-  });
+    },
+  );
 
   it("body cố sửa email hoặc role bị từ chối và dữ liệu không đổi", async () => {
     await inRollback(client, async (tx) => {
@@ -136,24 +157,30 @@ describe("PATCH /auth/me trên MySQL thật", () => {
         email: account.email,
         role: "CUSTOMER",
         status: "ACTIVE",
+        authVersion: 0,
+        passwordHash,
       });
     });
   });
 
-  it("tên 150 ký tự được lưu, tên 151 ký tự bị 422", async () => {
+  it("tên 150 ký tự được lưu, tên 151 ký tự bị 422 và không ghi gì", async () => {
     await inRollback(client, async (tx) => {
       const account = await createAccount(tx, "AGENT");
       const app = appOn(tx);
       const token = await loginToken(app, account.email);
 
+      // Tên sai bị từ chối trước khi ghi nên token vẫn dùng được cho ca hợp lệ ngay sau đó.
+      expect((await patchMe(app, token, { fullName: "é".repeat(151) })).status).toBe(422);
+      expect((await patchMe(app, token, { fullName: "   " })).status).toBe(422);
+      expect(await row(tx, account.id)).toMatchObject({ fullName: "Account Settings AGENT", authVersion: 0 });
+
       const ok = await patchMe(app, token, { fullName: "é".repeat(150) });
       expect(ok.status).toBe(200);
-      expect((await row(tx, account.id)).fullName).toBe("é".repeat(150));
-      expect((await patchMe(app, token, { fullName: "é".repeat(151) })).status).toBe(422);
+      expect(await row(tx, account.id)).toMatchObject({ fullName: "é".repeat(150), authVersion: 1 });
     });
   });
 
-  it("tài khoản bị vô hiệu hóa sau khi đăng nhập: 401 INVALID_TOKEN và tên không đổi", async () => {
+  it("tài khoản bị vô hiệu hóa sau khi đăng nhập: 401 INVALID_TOKEN, tên và auth_version không đổi", async () => {
     await inRollback(client, async (tx) => {
       const account = await createAccount(tx, "CUSTOMER");
       const app = appOn(tx);
@@ -161,7 +188,70 @@ describe("PATCH /auth/me trên MySQL thật", () => {
       await tx.user.update({ where: { id: BigInt(account.id) }, data: { status: "INACTIVE" } });
 
       expectInvalidToken(await patchMe(app, token, { fullName: "Tên Mới" }));
-      expect((await row(tx, account.id)).fullName).toBe("Account Settings CUSTOMER");
+      expect(await row(tx, account.id)).toMatchObject({ fullName: "Account Settings CUSTOMER", authVersion: 0 });
+    });
+  });
+
+  it("phiên bản đổi giữa middleware và lệnh ghi: ghi có điều kiện không khớp, 401, tên không đổi", async () => {
+    await inRollback(client, async (tx) => {
+      const account = await createAccount(tx, "CUSTOMER");
+      const real = createAuthRepository(tx);
+      const app = appOn(tx, {
+        updateFullName: async (input) => {
+          await tx.user.update({ where: { id: BigInt(account.id) }, data: { authVersion: { increment: 1 } } });
+          return real.updateFullName(input);
+        },
+      });
+      const token = await loginToken(app, account.email);
+
+      expectInvalidToken(await patchMe(app, token, { fullName: "Tên Mới" }));
+      // Phiên bản chỉ tăng do lần đổi chen vào, không do lệnh ghi thất bại.
+      expect(await row(tx, account.id)).toMatchObject({ fullName: "Account Settings CUSTOMER", authVersion: 1 });
+    });
+  });
+
+  it("hai request đổi tên đồng thời (một connection): cùng phiên bản trước khi ghi, đúng một request thành công", async () => {
+    await inRollback(client, async (tx) => {
+      const account = await createAccount(tx, "CUSTOMER");
+      const real = createAuthRepository(tx);
+      // Cổng chờ: cả hai request đã qua xác thực ở cùng phiên bản rồi mới được ghi.
+      const writes: number[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const app = appOn(tx, {
+        updateFullName: async (input) => {
+          writes.push(input.authVersion);
+          if (writes.length === 2) release();
+          await gate;
+          return real.updateFullName(input);
+        },
+      });
+      const token = await loginToken(app, account.email);
+
+      const [first, second] = await Promise.all([
+        patchMe(app, token, { fullName: "Tên request A" }),
+        patchMe(app, token, { fullName: "Tên request B" }),
+      ]);
+
+      expect(writes).toEqual([0, 0]);
+      expect([first.status, second.status].sort()).toEqual([200, 401]);
+      const [winner, loser] = first.status === 200 ? [first, second] : [second, first];
+      const winnerName = first.status === 200 ? "Tên request A" : "Tên request B";
+      expect(winner.body.data.fullName).toBe(winnerName);
+      expectInvalidToken(loser);
+      expect(await row(tx, account.id)).toMatchObject({ fullName: winnerName, authVersion: 1, passwordHash });
+    });
+  });
+
+  it("hồi quy: đổi tên rồi đổi mật khẩu bằng token cũ bị từ chối, hash không đổi", async () => {
+    await inRollback(client, async (tx) => {
+      const account = await createAccount(tx, "CUSTOMER");
+      const app = appOn(tx);
+      const token = await loginToken(app, account.email);
+      expect((await patchMe(app, token, { fullName: "Tên Mới" })).status).toBe(200);
+
+      expectInvalidToken(await changePassword(app, token, { currentPassword: CURRENT, newPassword: NEW_A }));
+      expect(await row(tx, account.id)).toMatchObject({ passwordHash, authVersion: 1 });
     });
   });
 });

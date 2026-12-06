@@ -20,6 +20,7 @@ export interface AuthRepository {
   findCredentialsById(userId: string): Promise<LoginRecord | null>;
   // Hai hàm ghi chỉ cập nhật khi tài khoản còn ACTIVE và đúng authVersion đã xác minh.
   // Trả false khi không có dòng nào khớp điều kiện (tài khoản hoặc phiên bản đã đổi).
+  // Ghi fullName và tăng authVersion trong cùng một lệnh UPDATE.
   updateFullName(input: { userId: string; authVersion: number; fullName: string }): Promise<boolean>;
   // Ghi hash mới và tăng authVersion trong cùng một lệnh UPDATE.
   changePassword(input: { userId: string; authVersion: number; passwordHash: string }): Promise<boolean>;
@@ -62,7 +63,7 @@ export function createAuthRepository(prisma: Pick<PrismaClient, "user">): AuthRe
     async updateFullName({ userId, authVersion, fullName }) {
       const { count } = await prisma.user.updateMany({
         where: { id: BigInt(userId), status: "ACTIVE", authVersion },
-        data: { fullName },
+        data: { fullName, authVersion: { increment: 1 } },
       });
       return count === 1;
     },

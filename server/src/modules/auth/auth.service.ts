@@ -30,8 +30,8 @@ export interface AuthService {
   // Trả null khi thông tin đăng nhập sai. Bộ gọi phải đánh dấu lần sai cho limiter.
   login(email: string, password: string): Promise<LoginResult | null>;
   currentUser(userId: string, token: string): Promise<PublicUser>;
-  // Đổi fullName của tài khoản hiện tại, giữ authVersion. Ném 401 INVALID_TOKEN nếu tài khoản
-  // hoặc phiên bản đã đổi so với token.
+  // Đổi fullName của tài khoản hiện tại và tăng authVersion trong cùng một lần ghi, nên token cũ mất
+  // hiệu lực và không cấp token mới. Ném 401 INVALID_TOKEN nếu tài khoản hoặc phiên bản đã đổi so với token.
   updateProfile(userId: string, token: string, fullName: string): Promise<PublicUser>;
   // Trả false khi mật khẩu hiện tại sai (bộ gọi đánh dấu lần sai cho limiter). Thành công khi đã
   // ghi hash mới và tăng authVersion. Ném 401 INVALID_TOKEN nếu tài khoản hoặc phiên bản đã đổi.

@@ -79,7 +79,7 @@ function fakeRepository(): AuthRepository {
       calls.updateName += 1;
       const found = records.get(userId);
       if (!found || found.status !== "ACTIVE" || found.authVersion !== authVersion) return false;
-      records.set(userId, { ...found, fullName });
+      records.set(userId, { ...found, fullName, authVersion: found.authVersion + 1 });
       return true;
     },
     changePassword: async ({ userId, authVersion, passwordHash }) => {
@@ -125,17 +125,40 @@ const expectInvalidToken = (response: request.Response) => {
 };
 
 describe("PATCH /api/v1/auth/me", () => {
-  it.each(ROLES)("tài khoản %s (%s, %s) đổi được fullName, giữ phiên và authVersion", async (id, email, role) => {
+  it.each(ROLES)(
+    "tài khoản %s (%s, %s) đổi được fullName, tăng authVersion đúng một lần và vô hiệu token cũ",
+    async (id, email, role) => {
+      const app = appOn();
+      const auth = await tokenFor(id);
+
+      const response = await patchMe(app, auth, { fullName: "  Nguyễn Văn Mới  " });
+
+      expect(response.status).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.body).toEqual({ data: { id, fullName: "Nguyễn Văn Mới", email, role } });
+      expect(records.get(id)).toMatchObject({ fullName: "Nguyễn Văn Mới", authVersion: VERSION + 1 });
+      expect(calls.updateName).toBe(1);
+      // Token cũ bị từ chối ở cả đọc lẫn ghi, và không có lần ghi thứ hai.
+      expectInvalidToken(await getMe(app, auth));
+      expectInvalidToken(await patchMe(app, auth, { fullName: "Tên khác" }));
+      expect(calls.updateName).toBe(1);
+      expect(records.get(id)!.fullName).toBe("Nguyễn Văn Mới");
+    },
+  );
+
+  it("đăng nhập lại bằng mật khẩu hiện tại cho token mới đọc được tên mới", async () => {
     const app = appOn();
-    const auth = await tokenFor(id);
+    expect((await patchMe(app, await tokenFor("1"), { fullName: "Tên Sau Đổi" })).status).toBe(200);
+    expect(records.get("1")!.passwordHash).toBe(hash);
 
-    const response = await patchMe(app, auth, { fullName: "  Nguyễn Văn Mới  " });
+    const relogin = await login(app, "customer@example.test", CURRENT);
 
-    expect(response.status).toBe(200);
-    expect(response.headers["cache-control"]).toBe("no-store");
-    expect(response.body).toEqual({ data: { id, fullName: "Nguyễn Văn Mới", email, role } });
-    expect(records.get(id)).toMatchObject({ fullName: "Nguyễn Văn Mới", authVersion: VERSION });
-    expect((await getMe(app, auth)).status).toBe(200);
+    expect(relogin.status).toBe(200);
+    expect(relogin.body.data.user.fullName).toBe("Tên Sau Đổi");
+    const fresh = `Bearer ${relogin.body.data.accessToken as string}`;
+    const profile = await getMe(app, fresh);
+    expect(profile.status).toBe(200);
+    expect(profile.body.data.fullName).toBe("Tên Sau Đổi");
   });
 
   it.each(["email", "role", "status", "id", "authVersion", "passwordHash"])(
@@ -166,6 +189,7 @@ describe("PATCH /api/v1/auth/me", () => {
     expect(response.body.error.code).toBe("VALIDATION_ERROR");
     expect(response.body.error.details).toEqual([{ field: "fullName", message: expect.any(String) }]);
     expect(calls.updateName).toBe(0);
+    expect(records.get("1")).toMatchObject({ fullName: "Người dùng test", authVersion: VERSION });
   });
 
   it("tên dài đúng 150 ký tự, tính theo code point, được chấp nhận", async () => {
@@ -213,7 +237,48 @@ describe("PATCH /api/v1/auth/me", () => {
     const response = await patchMe(app, await tokenFor("1"), { fullName: "Tên mới" });
 
     expectInvalidToken(response);
-    expect(records.get("1")!.fullName).toBe("Người dùng test");
+    // Phiên bản là của lần đổi chen vào, không bị lệnh ghi thất bại tăng thêm.
+    expect(records.get("1")).toMatchObject({ fullName: "Người dùng test", authVersion: VERSION + 1 });
+  });
+
+  it("hai request đổi tên đồng thời: cùng phiên bản trước khi ghi, đúng một request thành công", async () => {
+    const base = fakeRepository();
+    // Cổng chờ: cả hai request đã qua xác thực ở cùng phiên bản rồi mới được ghi.
+    const writes: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const app = appOn({
+      updateFullName: async (input) => {
+        writes.push(input.authVersion);
+        if (writes.length === 2) release();
+        await gate;
+        return base.updateFullName(input);
+      },
+    });
+    const auth = await tokenFor("1");
+
+    const [first, second] = await Promise.all([
+      patchMe(app, auth, { fullName: "Tên request A" }),
+      patchMe(app, auth, { fullName: "Tên request B" }),
+    ]);
+
+    expect(writes).toEqual([VERSION, VERSION]);
+    expect([first.status, second.status].sort()).toEqual([200, 401]);
+    const [winner, loser] = first.status === 200 ? [first, second] : [second, first];
+    const winnerName = first.status === 200 ? "Tên request A" : "Tên request B";
+    expect(winner.body.data.fullName).toBe(winnerName);
+    expectInvalidToken(loser);
+    expect(records.get("1")).toMatchObject({ fullName: winnerName, authVersion: VERSION + 1 });
+  });
+
+  it("hồi quy: đổi tên rồi đổi mật khẩu bằng token cũ bị từ chối, không ghi hash", async () => {
+    const app = appOn();
+    const auth = await tokenFor("1");
+    expect((await patchMe(app, auth, { fullName: "Tên Mới" })).status).toBe(200);
+
+    expectInvalidToken(await changePassword(app, auth, { currentPassword: CURRENT, newPassword: NEW_A }));
+    expect(calls.changePassword).toBe(0);
+    expect(records.get("1")).toMatchObject({ passwordHash: hash, authVersion: VERSION + 1 });
   });
 });
 
