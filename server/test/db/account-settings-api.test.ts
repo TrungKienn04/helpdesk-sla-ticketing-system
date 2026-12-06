@@ -16,6 +16,7 @@ import { readAuthConfig } from "../../src/config/auth-env.js";
 import type { Prisma, PrismaClient } from "../../src/generated/prisma/client.js";
 import { type AuthRepository, createAuthRepository } from "../../src/modules/auth/auth.repository.js";
 import { hashPassword, verifyPassword } from "../../src/shared/password.js";
+import { unusedDeps } from "../support/app-deps.js";
 import { connectTestDatabase, inRollback } from "./helpers.js";
 
 const config = readAuthConfig({
@@ -65,7 +66,7 @@ async function createAccount(tx: Prisma.TransactionClient, role: Role, status: "
 }
 
 const appOn = (tx: Prisma.TransactionClient, overrides: Partial<AuthRepository> = {}) =>
-  createApp({ authConfig: config, authRepository: { ...createAuthRepository(tx), ...overrides } });
+  createApp({ authConfig: config, authRepository: { ...createAuthRepository(tx), ...overrides }, ...unusedDeps });
 type TestApp = ReturnType<typeof appOn>;
 
 const login = (app: TestApp, email: string, password: string) =>

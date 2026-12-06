@@ -1,0 +1,144 @@
+import type { Priority, SlaTargets } from "../sla/sla-options.js";
+
+export type IntakeStatus = "PENDING_REVIEW" | "ACCEPTED" | "REJECTED";
+export type ProcessingStatus = "OPEN" | "IN_PROGRESS" | "WAITING_FOR_CUSTOMER" | "RESOLVED" | "CLOSED";
+export type SlaType = "FIRST_RESPONSE" | "RESOLUTION";
+export type SlaStatus = "ACTIVE" | "PAUSED" | "MET" | "BREACHED" | "CANCELLED";
+
+export interface SlaCycleRecord {
+  slaType: SlaType;
+  status: SlaStatus;
+  targetMinutes: number;
+  startedAt: Date;
+  dueAt: Date;
+  completedAt: Date | null;
+  breachedAt: Date | null;
+}
+
+// Bản ghi nội bộ của repository. Chứa cả trường chỉ dành cho Admin; mapper quyết định phần được trả.
+export interface TicketRecord {
+  id: string;
+  requesterId: string;
+  assignedAgentId: string | null;
+  subject: string;
+  description: string;
+  intakeStatus: IntakeStatus;
+  processingStatus: ProcessingStatus | null;
+  priority: Priority | null;
+  firstResponseTargetMinutes: number | null;
+  resolutionTargetMinutes: number | null;
+  acceptedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  project: { code: string; name: string; handedOverAt: Date | null };
+  review: {
+    proposedPriority: Priority;
+    proposedFirstResponseTargetMinutes: number;
+    proposedResolutionTargetMinutes: number;
+    reviewedByUserId: string | null;
+    reviewedAt: Date | null;
+    adjustmentReason: string | null;
+    rejectionReason: string | null;
+  };
+  slaCycles: SlaCycleRecord[];
+}
+
+type Targets = SlaTargets & { priority: Priority };
+
+export interface TicketDetail {
+  id: string;
+  subject: string;
+  intakeStatus: IntakeStatus;
+  processingStatus: ProcessingStatus | null;
+  priority: Priority | null;
+  createdAt: string;
+  updatedAt: string;
+  description: string;
+  project: { code: string; name: string; handedOverAt: string | null };
+  acceptedAt: string | null;
+  review: {
+    proposed: Targets;
+    confirmed: Targets | null;
+    reviewedAt: string | null;
+    adjustmentReason: string | null;
+    rejectionReason: string | null;
+  };
+  sla: {
+    type: SlaType;
+    status: SlaStatus;
+    targetMinutes: number;
+    startedAt: string;
+    dueAt: string;
+    completedAt: string | null;
+    breachedAt: string | null;
+  }[];
+}
+
+export type AdminTicketDetail = Omit<TicketDetail, "review"> & {
+  requesterId: string;
+  assignedAgentId: string | null;
+  review: TicketDetail["review"] & { reviewedByUserId: string | null };
+};
+
+const iso = (value: Date) => value.toISOString();
+const isoOrNull = (value: Date | null) => (value ? value.toISOString() : null);
+
+// Chọn trường theo danh sách cho phép: không trải nguyên bản ghi nên trường nội bộ không thể lọt ra.
+export function toTicketDetail(record: TicketRecord): TicketDetail {
+  const { review } = record;
+  const confirmed: Targets | null =
+    record.priority && record.firstResponseTargetMinutes !== null && record.resolutionTargetMinutes !== null
+      ? {
+          priority: record.priority,
+          firstResponseTargetMinutes: record.firstResponseTargetMinutes,
+          resolutionTargetMinutes: record.resolutionTargetMinutes,
+        }
+      : null;
+
+  return {
+    id: record.id,
+    subject: record.subject,
+    intakeStatus: record.intakeStatus,
+    processingStatus: record.processingStatus,
+    priority: record.priority,
+    createdAt: iso(record.createdAt),
+    updatedAt: iso(record.updatedAt),
+    description: record.description,
+    project: {
+      code: record.project.code,
+      name: record.project.name,
+      handedOverAt: isoOrNull(record.project.handedOverAt),
+    },
+    acceptedAt: isoOrNull(record.acceptedAt),
+    review: {
+      proposed: {
+        priority: review.proposedPriority,
+        firstResponseTargetMinutes: review.proposedFirstResponseTargetMinutes,
+        resolutionTargetMinutes: review.proposedResolutionTargetMinutes,
+      },
+      confirmed,
+      reviewedAt: isoOrNull(review.reviewedAt),
+      adjustmentReason: review.adjustmentReason,
+      rejectionReason: review.rejectionReason,
+    },
+    sla: record.slaCycles.map((cycle) => ({
+      type: cycle.slaType,
+      status: cycle.status,
+      targetMinutes: cycle.targetMinutes,
+      startedAt: iso(cycle.startedAt),
+      dueAt: iso(cycle.dueAt),
+      completedAt: isoOrNull(cycle.completedAt),
+      breachedAt: isoOrNull(cycle.breachedAt),
+    })),
+  };
+}
+
+export function toAdminTicketDetail(record: TicketRecord): AdminTicketDetail {
+  const detail = toTicketDetail(record);
+  return {
+    ...detail,
+    requesterId: record.requesterId,
+    assignedAgentId: record.assignedAgentId,
+    review: { ...detail.review, reviewedByUserId: record.review.reviewedByUserId },
+  };
+}

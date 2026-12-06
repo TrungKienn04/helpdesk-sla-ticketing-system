@@ -7,6 +7,7 @@ import { readAuthConfig } from "../../src/config/auth-env.js";
 import { errorHandler } from "../../src/shared/error-handler.js";
 import { AppError } from "../../src/shared/errors.js";
 import { assignRequestId } from "../../src/shared/request-id.js";
+import { unusedDeps } from "../support/app-deps.js";
 
 // App không có tài khoản nào: các test này không đụng tới đăng nhập.
 const testDeps: AppDeps = {
@@ -23,6 +24,7 @@ const testDeps: AppDeps = {
     updateFullName: async () => false,
     changePassword: async () => false,
   },
+  ...unusedDeps,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

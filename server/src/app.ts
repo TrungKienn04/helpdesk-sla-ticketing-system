@@ -4,12 +4,18 @@ import type { AuthConfig } from "./config/auth-env.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import type { AuthRepository } from "./modules/auth/auth.repository.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import type { SlaRepository } from "./modules/sla/sla.repository.js";
+import { createSlaRouter } from "./modules/sla/sla.routes.js";
+import type { TicketRepository } from "./modules/tickets/ticket.repository.js";
+import { createTicketRouter } from "./modules/tickets/ticket.routes.js";
 import { errorHandler, notFoundHandler } from "./shared/error-handler.js";
 import { assignRequestId } from "./shared/request-id.js";
 
 export interface AppDeps {
   authConfig: AuthConfig;
   authRepository: AuthRepository;
+  slaRepository: SlaRepository;
+  ticketRepository: TicketRepository;
   now?: () => Date;
 }
 
@@ -32,6 +38,24 @@ export function createApp(deps: AppDeps): Express {
     createAuthRouter({
       config: deps.authConfig,
       repository: deps.authRepository,
+      ...(deps.now && { now: deps.now }),
+    }),
+  );
+  app.use(
+    "/api/v1/sla-options",
+    createSlaRouter({
+      config: deps.authConfig,
+      findAccount: deps.authRepository.findAccount,
+      repository: deps.slaRepository,
+      ...(deps.now && { now: deps.now }),
+    }),
+  );
+  app.use(
+    "/api/v1/tickets",
+    createTicketRouter({
+      config: deps.authConfig,
+      findAccount: deps.authRepository.findAccount,
+      repository: deps.ticketRepository,
       ...(deps.now && { now: deps.now }),
     }),
   );

@@ -10,6 +10,7 @@ import { readAuthConfig } from "../../src/config/auth-env.js";
 import type { AuthRepository, LoginRecord } from "../../src/modules/auth/auth.repository.js";
 import { PASSWORD_FAILURE_LIMIT } from "../../src/shared/auth/auth-rate-limit.js";
 import { signAccessToken } from "../../src/shared/auth/token.js";
+import { unusedDeps } from "../support/app-deps.js";
 import { hashPassword, verifyPassword } from "../../src/shared/password.js";
 
 const config = readAuthConfig({
@@ -99,7 +100,7 @@ function fakeRepository(): AuthRepository {
 
 // Mỗi app có limiter riêng nên bộ đếm không rò giữa các ca.
 const appOn = (overrides: Partial<AuthRepository> = {}) =>
-  createApp({ authConfig: config, authRepository: { ...fakeRepository(), ...overrides }, now: () => NOW });
+  createApp({ authConfig: config, authRepository: { ...fakeRepository(), ...overrides }, ...unusedDeps, now: () => NOW });
 type TestApp = ReturnType<typeof appOn>;
 
 const tokenFor = async (userId: string, authVersion = VERSION) =>

@@ -10,6 +10,7 @@ import { readAuthConfig } from "../../src/config/auth-env.js";
 import type { AuthRepository, LoginRecord } from "../../src/modules/auth/auth.repository.js";
 import { LOGIN_IP_LIMIT, PASSWORD_FAILURE_LIMIT } from "../../src/shared/auth/auth-rate-limit.js";
 import { hashPassword } from "../../src/shared/password.js";
+import { unusedDeps } from "../support/app-deps.js";
 
 const config = readAuthConfig({
   JWT_SECRET: "khoa-ky-danh-cho-test-".padEnd(40, "k"),
@@ -79,7 +80,7 @@ function repository(): AuthRepository {
 }
 
 // Mỗi app có limiter riêng nên bộ đếm không rò giữa các ca.
-const app = () => createApp({ authConfig: config, authRepository: repository(), now: () => NOW });
+const app = () => createApp({ authConfig: config, authRepository: repository(), ...unusedDeps, now: () => NOW });
 const login = (instance: ReturnType<typeof app>, email: string, password: string) =>
   request(instance).post("/api/v1/auth/login").send({ email, password });
 
@@ -283,6 +284,7 @@ describe("GET /api/v1/auth/me", () => {
     const later = createApp({
       authConfig: config,
       authRepository: repository(),
+      ...unusedDeps,
       now: () => new Date(NOW.getTime() + 901_000),
     });
 
@@ -335,6 +337,7 @@ describe("GET /api/v1/auth/me", () => {
           return id === "1" ? { ...profile, authVersion: profile.authVersion + 1 } : null;
         },
       },
+      ...unusedDeps,
       now: () => NOW,
     });
     const header = await tokenOf(EMAIL, app());

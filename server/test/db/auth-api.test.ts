@@ -13,6 +13,7 @@ import { readAuthConfig } from "../../src/config/auth-env.js";
 import type { Prisma, PrismaClient } from "../../src/generated/prisma/client.js";
 import { createAuthRepository } from "../../src/modules/auth/auth.repository.js";
 import { hashPassword } from "../../src/shared/password.js";
+import { unusedDeps } from "../support/app-deps.js";
 import { connectTestDatabase, inRollback } from "./helpers.js";
 
 const config = readAuthConfig({
@@ -64,6 +65,7 @@ function appOn(tx: Prisma.TransactionClient) {
   return createApp({
     authConfig: config,
     authRepository: createAuthRepository(tx),
+    ...unusedDeps,
   });
 }
 

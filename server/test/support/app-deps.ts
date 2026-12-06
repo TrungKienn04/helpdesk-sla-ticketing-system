@@ -1,0 +1,19 @@
+import type { SlaRepository } from "../../src/modules/sla/sla.repository.js";
+import type { TicketRepository } from "../../src/modules/tickets/ticket.repository.js";
+
+// Dành cho test không đụng tới SLA hay ticket: repository luôn rỗng và không cho phép ghi.
+export const unusedSlaRepository: SlaRepository = {
+  findActivePolicy: async () => null,
+};
+
+export const unusedTicketRepository: TicketRepository = {
+  inTransaction: async () => {
+    throw new Error("Test này không được ghi ticket.");
+  },
+  findDetail: async () => null,
+};
+
+export const unusedDeps = {
+  slaRepository: unusedSlaRepository,
+  ticketRepository: unusedTicketRepository,
+};

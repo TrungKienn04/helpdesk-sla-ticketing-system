@@ -7,7 +7,7 @@ import { emailSchema } from "../../src/shared/email.js";
 import { errorHandler } from "../../src/shared/error-handler.js";
 import { existingPasswordSchema, newPasswordSchema } from "../../src/shared/password-policy.js";
 import { assignRequestId } from "../../src/shared/request-id.js";
-import { validateBody } from "../../src/shared/validate.js";
+import { validateBody, validateParams, validateQuery } from "../../src/shared/validate.js";
 
 const schema = z.strictObject({ currentPassword: existingPasswordSchema, newPassword: newPasswordSchema });
 const loginSchema = z.strictObject({ email: emailSchema, password: existingPasswordSchema });
@@ -96,5 +96,60 @@ describe("validateBody", () => {
     expect(response.status).toBe(422);
     expect(response.body.error.details).toEqual([{ field: "(không xác định)", message: expect.any(String) }]);
     expect(response.text).not.toContain("khoa lạ");
+  });
+});
+
+const querySchema = z.strictObject({ priority: z.enum(["LOW", "HIGH"]) });
+const paramsSchema = z.strictObject({ id: z.string().regex(/^[1-9]\d*$/) });
+
+function inputApp() {
+  const instance = express();
+  instance.use(assignRequestId);
+  // Trả res.locals để chứng minh dữ liệu đã chuẩn hóa nằm ở đó, không ghi đè req.query hay req.params.
+  instance.get("/q", validateQuery(querySchema), (req, res) => {
+    res.json({ data: res.locals.query, raw: req.query });
+  });
+  instance.get("/p/:id", validateParams(paramsSchema), (req, res) => {
+    res.json({ data: res.locals.params, raw: req.params });
+  });
+  instance.use(errorHandler);
+  return instance;
+}
+
+describe("validateQuery và validateParams", () => {
+  it("cho query hợp lệ đi tiếp và đặt kết quả vào res.locals.query", async () => {
+    const response = await request(inputApp()).get("/q?priority=HIGH");
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: { priority: "HIGH" }, raw: { priority: "HIGH" } });
+  });
+
+  it("trả 400 INVALID_REQUEST khi thiếu, sai giá trị, lặp tham số hoặc có tham số ngoài hợp đồng", async () => {
+    for (const path of ["/q", "/q?priority=NONE", "/q?priority=LOW&priority=HIGH", "/q?priority=LOW&sort=x"]) {
+      const response = await request(inputApp()).get(path);
+      expect(response.status, path).toBe(400);
+      expect(response.body.error).toMatchObject({ code: "INVALID_REQUEST", requestId: expect.any(String) });
+      expect(response.body.error.details.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("details của query gọi đúng tên trường và không lặp lại giá trị đã gửi", async () => {
+    const bad = "Gia-Tri-Rieng-Tu-Khong-Duoc-Lap-Lai";
+    const response = await request(inputApp()).get(`/q?priority=${bad}`);
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toEqual([{ field: "priority", message: expect.any(String) }]);
+    expect(response.text).not.toContain(bad);
+  });
+
+  it("cho params hợp lệ đi tiếp và đặt kết quả vào res.locals.params", async () => {
+    const response = await request(inputApp()).get("/p/104");
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: { id: "104" }, raw: { id: "104" } });
+  });
+
+  it("trả 400 INVALID_REQUEST khi params sai định dạng", async () => {
+    const response = await request(inputApp()).get("/p/0abc");
+    expect(response.status).toBe(400);
+    expect(response.body.error).toMatchObject({ code: "INVALID_REQUEST" });
+    expect(response.body.error.details).toEqual([{ field: "id", message: expect.any(String) }]);
   });
 });

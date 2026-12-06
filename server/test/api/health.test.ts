@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { type AppDeps, createApp } from "../../src/app.js";
 import { readAuthConfig } from "../../src/config/auth-env.js";
+import { unusedDeps } from "../support/app-deps.js";
 
 // App không có tài khoản nào: các test này không đụng tới đăng nhập.
 const testDeps: AppDeps = {
@@ -19,6 +20,7 @@ const testDeps: AppDeps = {
     updateFullName: async () => false,
     changePassword: async () => false,
   },
+  ...unusedDeps,
 };
 
 describe("GET /api/v1/health", () => {
