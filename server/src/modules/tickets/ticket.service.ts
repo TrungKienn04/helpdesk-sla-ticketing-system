@@ -37,6 +37,8 @@ export interface TicketService {
   getTicket(auth: AuthContext, ticketId: string): Promise<TicketRecord>;
   // Tạm thời chỉ Admin. Customer và Agent nhận 403 cho đến khi nhóm danh sách theo quyền của họ được duyệt.
   listTickets(auth: AuthContext, query: TicketListQuery): Promise<TicketPage>;
+  // Chỉ Admin, chỉ từ PENDING_REVIEW (docs/04 mục 8.3). Không tồn tại: 404. Đã xét duyệt: 409 STATE_CONFLICT.
+  rejectTicket(auth: AuthContext, ticketId: string, rejectionReason: string): Promise<TicketRecord>;
 }
 
 const notFound = () => new AppError(404, "NOT_FOUND", "Không tìm thấy ticket.");
@@ -97,6 +99,27 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
       // Route đã chặn vai trò. Kiểm lại ở đây để phạm vi đọc không phụ thuộc vào cấu hình route.
       if (auth.role !== "ADMIN") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
       return repository.findPage({ kind: "ALL" }, query);
+    },
+
+    async rejectTicket(auth, ticketId, rejectionReason) {
+      if (auth.role !== "ADMIN") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      // Một thời điểm quyết định dùng cho mọi bản ghi của thao tác.
+      const decidedAt = now();
+      return repository.inTransaction(async (ops) => {
+        // Cập nhật có điều kiện giành quyền quyết định. Request đến sau chờ khóa hàng rồi nhận null.
+        const claimed = await ops.rejectIfPending(ticketId, decidedAt);
+        if (!claimed) {
+          if (!(await ops.ticketExists(ticketId))) throw notFound();
+          throw new AppError(409, "STATE_CONFLICT", "Ticket đã được xét duyệt.");
+        }
+        return ops.recordRejection({
+          ticketId,
+          requesterId: claimed.requesterId,
+          adminId: auth.userId,
+          rejectionReason,
+          decidedAt,
+        });
+      });
     },
   };
 }

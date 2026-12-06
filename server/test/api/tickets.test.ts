@@ -82,6 +82,16 @@ const repository: TicketRepository = {
         inserted.push(input);
         return pendingRecord(String(nextId++), input);
       },
+      // Luồng reject được kiểm ở ticket-reject.test.ts. Ở đây chỉ để thỏa kiểu và bắt lời gọi ngoài ý muốn.
+      async rejectIfPending() {
+        throw new Error("Test tạo ticket không được từ chối ticket.");
+      },
+      async ticketExists() {
+        throw new Error("Test tạo ticket không được từ chối ticket.");
+      },
+      async recordRejection() {
+        throw new Error("Test tạo ticket không được từ chối ticket.");
+      },
     };
     return run(ops);
   },

@@ -174,6 +174,13 @@ export async function cleanupFixtures(client: PrismaClient, registry: Registry):
     ticketIds = [...new Set([...ticketIds, ...rows.map((row) => row.id)])];
   });
 
+  // Thông báo FK Restrict tới tickets và users nên phải xóa trước hai bảng đó. Chỉ xóa dòng thuộc ticket của
+  // fixture hoặc gửi cho user của fixture (user có email tiền tố FIXTURE_PREFIX, đã qua assertCleanSlate).
+  await step("user_notifications", () =>
+    client.userNotification.deleteMany({
+      where: { OR: [{ ticketId: { in: ticketIds } }, { recipientUserId: { in: registry.users } }] },
+    }),
+  );
   await step("ticket_sla_cycles", () => client.ticketSlaCycle.deleteMany({ where: { ticketId: { in: ticketIds } } }));
   await step("ticket_events", () => client.ticketEvent.deleteMany({ where: { ticketId: { in: ticketIds } } }));
   await step("ticket_intake_reviews", () => client.ticketIntakeReview.deleteMany({ where: { ticketId: { in: ticketIds } } }));
@@ -189,6 +196,9 @@ export async function cleanupFixtures(client: PrismaClient, registry: Registry):
     residual.tickets = await client.ticket.count({ where: { id: { in: ticketIds } } });
     residual.ticketIntakeReviews = await client.ticketIntakeReview.count({ where: { ticketId: { in: ticketIds } } });
     residual.ticketEvents = await client.ticketEvent.count({ where: { ticketId: { in: ticketIds } } });
+    residual.userNotifications = await client.userNotification.count({
+      where: { OR: [{ ticketId: { in: ticketIds } }, { recipientUserId: { in: registry.users } }] },
+    });
     residual.projects = await client.project.count({ where: { id: { in: registry.projects } } });
     residual.supportPolicies = await client.supportPolicy.count({ where: { id: { in: registry.supportPolicies } } });
     residual.slaPolicies = await client.slaPolicy.count({ where: { id: { in: registry.slaPolicies } } });

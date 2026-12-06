@@ -29,5 +29,14 @@ export function createTicketController(service: TicketService) {
     });
   };
 
-  return { create, get, list };
+  const reject: RequestHandler = async (req, res) => {
+    const auth = getAuth(res);
+    const { ticketId } = res.locals.params as { ticketId: string };
+    // Body đã qua validateBody: strict, đã trim, 1 đến 1000 code point.
+    const { rejectionReason } = req.body as { rejectionReason: string };
+    const record = await service.rejectTicket(auth, ticketId, rejectionReason);
+    res.status(200).json({ data: toAdminTicketDetail(record) });
+  };
+
+  return { create, get, list, reject };
 }

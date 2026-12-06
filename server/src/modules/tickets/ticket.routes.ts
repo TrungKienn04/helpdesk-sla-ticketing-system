@@ -31,6 +31,11 @@ const createTicketBody = z.strictObject({
   resolutionTargetMinutes: minutes,
 });
 
+// Lý do được lưu và hiển thị cho Customer (docs/05 mục 11.3), nên không dùng cho ghi chú nội bộ.
+const rejectTicketBody = z.strictObject({
+  rejectionReason: boundedText(1000),
+});
+
 const ticketParams = z.strictObject({
   ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
 });
@@ -121,6 +126,14 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
     requireRole("CUSTOMER", "AGENT", "ADMIN"),
     validateParams(ticketParams),
     controller.get,
+  );
+  router.post(
+    "/:ticketId/reject",
+    authenticate,
+    requireRole("ADMIN"),
+    validateParams(ticketParams),
+    validateBody(rejectTicketBody),
+    controller.reject,
   );
   return router;
 }

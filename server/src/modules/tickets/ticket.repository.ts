@@ -54,6 +54,20 @@ export interface TicketOps {
   findActiveSlaPolicy(priority: Priority): Promise<ActiveSlaPolicy | null>;
   // Ghi ticket, bản ghi xét duyệt và sự kiện TICKET_CREATED, theo đúng thứ tự đó.
   insertPendingTicket(input: NewPendingTicket): Promise<TicketRecord>;
+  // Chuyển PENDING_REVIEW → REJECTED bằng cập nhật có điều kiện. Trả requester nếu giành được quyết định,
+  // null nếu không có dòng nào khớp (ticket không tồn tại hoặc đã được xét duyệt).
+  rejectIfPending(ticketId: string, decidedAt: Date): Promise<{ requesterId: string } | null>;
+  ticketExists(ticketId: string): Promise<boolean>;
+  // Chỉ gọi sau rejectIfPending thành công. Ghi review, event, notification rồi đọc lại chi tiết, theo đúng thứ tự đó.
+  recordRejection(input: RejectionRecord): Promise<TicketRecord>;
+}
+
+export interface RejectionRecord {
+  ticketId: string;
+  requesterId: string;
+  adminId: string;
+  rejectionReason: string;
+  decidedAt: Date;
 }
 
 export interface TicketRepository {
@@ -224,6 +238,60 @@ function createOps(tx: Prisma.TransactionClient): TicketOps {
       });
       // intakeReview vừa được truyền vào nên không thể thiếu.
       if (!record) throw new Error("Thiếu bản ghi xét duyệt vừa tạo.");
+      return record;
+    },
+
+    async rejectIfPending(ticketId, decidedAt) {
+      const id = BigInt(ticketId);
+      const { count } = await tx.ticket.updateMany({
+        where: { id, intakeStatus: "PENDING_REVIEW" },
+        data: { intakeStatus: "REJECTED", updatedAt: decidedAt },
+      });
+      if (count !== 1) return null;
+      const ticket = await tx.ticket.findUniqueOrThrow({ where: { id }, select: { requesterId: true } });
+      return { requesterId: String(ticket.requesterId) };
+    },
+
+    async ticketExists(ticketId) {
+      return (await tx.ticket.count({ where: { id: BigInt(ticketId) } })) > 0;
+    },
+
+    async recordRejection(input) {
+      const ticketId = BigInt(input.ticketId);
+      await tx.ticketIntakeReview.update({
+        where: { ticketId },
+        data: {
+          reviewedByUserId: BigInt(input.adminId),
+          reviewedAt: input.decidedAt,
+          rejectionReason: input.rejectionReason,
+          updatedAt: input.decidedAt,
+        },
+      });
+      await tx.ticketEvent.create({
+        data: {
+          ticketId,
+          actorUserId: BigInt(input.adminId),
+          eventType: "INTAKE_REJECTED",
+          visibility: "CUSTOMER_VISIBLE",
+          beforeData: { intakeStatus: "PENDING_REVIEW" },
+          afterData: { intakeStatus: "REJECTED" },
+          createdAt: input.decidedAt,
+        },
+      });
+      // Tiêu đề cố định, không chép tiêu đề hay mô tả ticket. Lý do đã trim nằm trong body.
+      await tx.userNotification.create({
+        data: {
+          recipientUserId: BigInt(input.requesterId),
+          ticketId,
+          eventType: "INTAKE_REJECTED",
+          title: "Yêu cầu hỗ trợ của bạn đã bị từ chối",
+          body: `Ticket #${input.ticketId} đã bị từ chối. Lý do: ${input.rejectionReason}`,
+          createdAt: input.decidedAt,
+        },
+      });
+      const row = await tx.ticket.findUniqueOrThrow({ where: { id: ticketId }, include: detailInclude });
+      const record = toRecord(row);
+      if (!record) throw new Error("Thiếu bản ghi xét duyệt của ticket vừa từ chối.");
       return record;
     },
   };
