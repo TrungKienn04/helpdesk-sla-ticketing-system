@@ -100,6 +100,7 @@ model User {
   fullName     String     @map("full_name") @db.VarChar(150)
   email        String     @unique @db.VarChar(254)
   passwordHash String     @map("password_hash") @db.VarChar(255)
+  authVersion  Int        @default(0) @map("auth_version") @db.UnsignedInt
   role         UserRole
   status       UserStatus
   createdAt    DateTime   @default(now()) @map("created_at") @db.DateTime(3)

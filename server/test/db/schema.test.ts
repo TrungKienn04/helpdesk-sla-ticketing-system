@@ -88,16 +88,29 @@ describe("cấu trúc database sau migration", () => {
     await db?.client.$disconnect();
   });
 
-  it("migration khởi tạo đã áp xong", async () => {
+  it("hai migration đã áp xong theo đúng thứ tự", async () => {
     const rows = await db.client.$queryRaw<{ name: string; finished: bigint; rolledBack: bigint }[]>`
-      SELECT migration_name AS name,
+      SELECT CAST(migration_name AS CHAR) AS name,
              (finished_at IS NOT NULL) AS finished,
              (rolled_back_at IS NOT NULL) AS rolledBack
       FROM _prisma_migrations
+      ORDER BY migration_name
     `;
-    expect(rows.map((row) => [row.name.replace(/^\d{14}/, ""), Number(row.finished), Number(row.rolledBack)])).toEqual([
-      ["_init", 1, 0],
+    expect(rows.map((row) => [row.name, Number(row.finished), Number(row.rolledBack)])).toEqual([
+      ["20261205163645_init", 1, 0],
+      ["20261206121302_add_user_auth_version", 1, 0],
     ]);
+  });
+
+  it("users.auth_version là INT UNSIGNED NOT NULL DEFAULT 0", async () => {
+    const rows = await db.client.$queryRaw<{ type: string; nullable: string; def: string | null }[]>`
+      SELECT CAST(COLUMN_TYPE AS CHAR) AS type,
+             CAST(IS_NULLABLE AS CHAR) AS nullable,
+             CAST(COLUMN_DEFAULT AS CHAR) AS def
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'auth_version'
+    `;
+    expect(rows).toEqual([{ type: "int unsigned", nullable: "NO", def: "0" }]);
   });
 
   it("có đúng 14 bảng, đều dùng utf8mb4_0900_ai_ci", async () => {
