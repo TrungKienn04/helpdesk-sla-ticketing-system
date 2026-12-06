@@ -1,16 +1,40 @@
-import express, { type Express } from "express";
+import express, { type Express, type RequestHandler } from "express";
 
+import type { AuthConfig } from "./config/auth-env.js";
+import { createAuthRouter } from "./modules/auth/auth.routes.js";
+import type { AuthRepository } from "./modules/auth/auth.repository.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { errorHandler, notFoundHandler } from "./shared/error-handler.js";
 import { assignRequestId } from "./shared/request-id.js";
 
-export function createApp(): Express {
+export interface AppDeps {
+  authConfig: AuthConfig;
+  authRepository: AuthRepository;
+  now?: () => Date;
+}
+
+// Phản hồi liên quan tài khoản không được cache, kể cả lỗi (docs/05 mục 2).
+const noStore: RequestHandler = (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+};
+
+export function createApp(deps: AppDeps): Express {
   const app = express();
 
   app.disable("x-powered-by");
   app.use(assignRequestId);
+  app.use("/api/v1/auth", noStore);
   app.use(express.json({ limit: "32kb" }));
   app.use("/api/v1", healthRouter);
+  app.use(
+    "/api/v1/auth",
+    createAuthRouter({
+      config: deps.authConfig,
+      repository: deps.authRepository,
+      ...(deps.now && { now: deps.now }),
+    }),
+  );
   app.use(notFoundHandler);
   app.use(errorHandler);
 

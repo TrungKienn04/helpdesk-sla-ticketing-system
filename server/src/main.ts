@@ -1,11 +1,14 @@
 import { createApp } from "./app.js";
-import { ConfigError, loadEnv, type Env } from "./config/env.js";
+import { type AppConfig, loadAppConfig } from "./config/app-config.js";
+import { ConfigError } from "./config/env.js";
+import { createAuthRepository } from "./modules/auth/auth.repository.js";
+import { DbConfigError, createPrismaClient } from "./shared/db.js";
 
 const HOST = "127.0.0.1";
 
-function readConfig(): Env | null {
+function readConfig(): AppConfig | null {
   try {
-    return loadEnv(process.env);
+    return loadAppConfig(process.env);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
     console.error(error.message);
@@ -13,17 +16,51 @@ function readConfig(): Env | null {
   }
 }
 
-const env = readConfig();
+async function start(config: AppConfig): Promise<void> {
+  let prisma;
+  try {
+    prisma = createPrismaClient(config.databaseUrl, {
+      allowPublicKeyRetrieval: config.allowPublicKeyRetrieval,
+    });
+  } catch (error) {
+    if (!(error instanceof DbConfigError)) throw error;
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
 
-if (env === null) {
+  // Kiểm kết nối trước khi nhận request. Không in lỗi gốc vì có thể chứa chuỗi kết nối.
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+  } catch {
+    console.error("Không kết nối được database. Kiểm tra DATABASE_URL và container MySQL.");
+    await prisma.$disconnect();
+    process.exitCode = 1;
+    return;
+  }
+
+  const app = createApp({ authConfig: config.auth, authRepository: createAuthRepository(prisma) });
+  const server = app.listen(config.port, HOST, () => {
+    console.log(`API đang nghe tại http://${HOST}:${config.port}`);
+  });
+
+  server.on("error", (error) => {
+    console.error(`Không khởi động được server: ${error.message}`);
+    process.exitCode = 1;
+    void prisma.$disconnect();
+  });
+
+  const shutdown = () => {
+    server.close(() => void prisma.$disconnect());
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+}
+
+const config = readConfig();
+
+if (config === null) {
   process.exitCode = 1;
 } else {
-  createApp().listen(env.PORT, HOST, (error) => {
-    if (error) {
-      console.error(`Không khởi động được server: ${error.message}`);
-      process.exitCode = 1;
-      return;
-    }
-    console.log(`API đang nghe tại http://${HOST}:${env.PORT}`);
-  });
+  await start(config);
 }

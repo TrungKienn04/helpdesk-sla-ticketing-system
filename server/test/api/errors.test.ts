@@ -2,10 +2,25 @@ import express, { type RequestHandler } from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createApp } from "../../src/app.js";
+import { type AppDeps, createApp } from "../../src/app.js";
+import { readAuthConfig } from "../../src/config/auth-env.js";
 import { errorHandler } from "../../src/shared/error-handler.js";
 import { AppError } from "../../src/shared/errors.js";
 import { assignRequestId } from "../../src/shared/request-id.js";
+
+// App không có tài khoản nào: các test này không đụng tới đăng nhập.
+const testDeps: AppDeps = {
+  authConfig: readAuthConfig({
+    JWT_SECRET: "khoa-ky-danh-cho-test-".padEnd(40, "k"),
+    JWT_ISSUER: "helpdesk-api",
+    JWT_AUDIENCE: "helpdesk-client",
+  }),
+  authRepository: {
+    findLoginRecordByEmail: async () => null,
+    findProfileById: async () => null,
+    findAccount: async () => null,
+  },
+};
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const LIMIT_BYTES = 32 * 1024;
@@ -26,7 +41,7 @@ function appThatThrows(handler: RequestHandler) {
 }
 
 function postJson(body: string, contentType = "application/json") {
-  return request(createApp()).post("/api/v1/khong-ton-tai").set("Content-Type", contentType).send(body);
+  return request(createApp(testDeps)).post("/api/v1/khong-ton-tai").set("Content-Type", contentType).send(body);
 }
 
 // Chuỗi JSON hợp lệ có đúng số byte yêu cầu.
@@ -44,7 +59,7 @@ describe("route không tồn tại", () => {
     ["get", "/khong-ton-tai"],
     ["post", "/api/v1/health"],
   ] as const)("%s %s trả 404 JSON", async (method, path) => {
-    const response = await request(createApp())[method](path);
+    const response = await request(createApp(testDeps))[method](path);
 
     expect(response.status).toBe(404);
     expect(response.headers["content-type"]).toMatch(/application\/json/);
@@ -52,7 +67,7 @@ describe("route không tồn tại", () => {
   });
 
   it("server tự sinh requestId khác nhau và bỏ qua giá trị của client", async () => {
-    const app = createApp();
+    const app = createApp(testDeps);
     const send = () => request(app).get("/khong-ton-tai").set("X-Request-Id", "gia-tri-client");
 
     const first = await send();
