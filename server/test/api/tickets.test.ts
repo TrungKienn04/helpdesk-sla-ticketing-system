@@ -13,6 +13,7 @@ import type { TicketRecord } from "../../src/modules/tickets/ticket.mapper.js";
 import type {
   NewPendingTicket,
   ProjectForCustomer,
+  TicketDetailScope,
   TicketOps,
   TicketRepository,
 } from "../../src/modules/tickets/ticket.repository.js";
@@ -63,6 +64,7 @@ let calls: string[];
 let inserted: NewPendingTicket[];
 let projects: Map<string, ProjectForCustomer>; // khóa: `${customerId}|${code}`
 let records: Map<string, TicketRecord>;
+let detailScopes: TicketDetailScope[];
 let nextId: number;
 let policies: Partial<Record<Priority, ActiveSlaPolicy>>;
 
@@ -108,10 +110,12 @@ const repository: TicketRepository = {
   async inAssignmentTransaction() {
     throw new Error("Tạo và đọc ticket không được mở giao dịch phân công.");
   },
-  async findDetail(ticketId, requesterId) {
+  async findDetail(ticketId, scope) {
     calls.push("findDetail");
+    detailScopes.push(scope);
     const record = records.get(ticketId);
-    return record && (requesterId === undefined || record.requesterId === requesterId) ? record : null;
+    // Bản giả chỉ lọc theo chủ sở hữu. Lọc phạm vi Agent được kiểm ở ticket-agent-read.test.ts (bản giả) và trên MySQL.
+    return record && (scope.kind !== "REQUESTER" || record.requesterId === scope.requesterId) ? record : null;
   },
   // Danh sách được kiểm ở ticket-list.test.ts. Ở đây chỉ để thỏa kiểu và bắt lời gọi ngoài ý muốn.
   async findPage() {
@@ -174,6 +178,7 @@ async function get(userId: string | null, id: string) {
 
 beforeEach(() => {
   calls = [];
+  detailScopes = [];
   inserted = [];
   nextId = 104;
   policies = { HIGH };
@@ -545,14 +550,33 @@ describe("GET /api/v1/tickets/{ticketId}", () => {
     expect(other.body.error.code).toBe("NOT_FOUND");
   });
 
-  it("Agent luôn nhận 404 trong phạm vi này, kể cả ticket được giao, và không tra repository", async () => {
+  it("Agent: phạm vi AGENT mang ID từ token xuống repository, ticket giao cho chính Agent nhận 200", async () => {
     records.set("200", acceptedRecord({ assignedAgentId: AGENT }));
+
+    const response = await get(AGENT, "200");
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.relation).toBe("ASSIGNED_TO_ME");
+    expect(detailScopes).toEqual([{ kind: "AGENT", agentId: AGENT }]);
+  });
+
+  it("Agent: repository (giả, không lọc phạm vi) trả nhầm ticket của Agent khác thì service vẫn trả 404", async () => {
+    records.set("200", acceptedRecord({ assignedAgentId: "777" }));
 
     const response = await get(AGENT, "200");
 
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe("NOT_FOUND");
-    expect(calls).toEqual([]);
+    expect(response.text).not.toContain("777");
+  });
+
+  it("Customer và Admin: phạm vi gửi xuống repository không đổi so với trước (REQUESTER, ALL)", async () => {
+    records.set("200", acceptedRecord());
+
+    await get(CUSTOMER_A, "200");
+    await get(ADMIN, "200");
+
+    expect(detailScopes).toEqual([{ kind: "REQUESTER", requesterId: CUSTOMER_A }, { kind: "ALL" }]);
   });
 
   it("không có token trả 401", async () => {

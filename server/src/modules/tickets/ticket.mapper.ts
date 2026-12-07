@@ -1,4 +1,5 @@
 import type { Priority, SlaTargets } from "../sla/sla-options.js";
+import { type TicketRelation, relationOf } from "./ticket-access.js";
 
 export type IntakeStatus = "PENDING_REVIEW" | "ACCEPTED" | "REJECTED";
 export type ProcessingStatus = "OPEN" | "IN_PROGRESS" | "WAITING_FOR_CUSTOMER" | "RESOLVED" | "CLOSED";
@@ -75,8 +76,10 @@ export interface TicketDetail {
 }
 
 // Phần chung của ticket theo docs/05 mục 10 (TicketSummary). Dùng cho danh sách.
+// assignedAgentId là trường nội bộ để tính quan hệ của Agent, không bao giờ nằm trong response của Admin.
 export interface TicketSummaryRecord {
   id: string;
+  assignedAgentId: string | null;
   subject: string;
   intakeStatus: IntakeStatus;
   processingStatus: ProcessingStatus | null;
@@ -85,7 +88,7 @@ export interface TicketSummaryRecord {
   updatedAt: Date;
 }
 
-export type TicketSummary = Omit<TicketSummaryRecord, "createdAt" | "updatedAt"> & {
+export type TicketSummary = Omit<TicketSummaryRecord, "assignedAgentId" | "createdAt" | "updatedAt"> & {
   createdAt: string;
   updatedAt: string;
 };
@@ -159,6 +162,47 @@ export function toTicketSummary(record: TicketSummaryRecord): TicketSummary {
     priority: record.priority,
     createdAt: iso(record.createdAt),
     updatedAt: iso(record.updatedAt),
+  };
+}
+
+// Agent xem trước khi nhận (docs/05 mục 10). Chỉ dùng cho ticket ACCEPTED/OPEN chưa có người phụ trách.
+export interface TicketCandidate {
+  id: string;
+  subject: string;
+  description: string;
+  priority: Priority;
+  processingStatus: "OPEN";
+  relation: "CANDIDATE";
+}
+
+export type AgentTicketSummary = TicketSummary & { relation: TicketRelation };
+export type AgentAssignedTicketDetail = TicketDetail & { relation: "ASSIGNED_TO_ME" };
+export type AgentTicketDetail = TicketCandidate | AgentAssignedTicketDetail;
+
+// Bản ghi ngoài phạm vi đọc không được tới đây (repository đã lọc trong DB). Nếu tới được thì là lỗi hệ thống:
+// không trả dữ liệu, ném lỗi để error handler trả 500 đã lọc.
+function relationOrThrow(record: Parameters<typeof relationOf>[0], agentId: string): TicketRelation {
+  const relation = relationOf(record, agentId);
+  if (relation === null) throw new Error("Bản ghi ngoài phạm vi đọc của Agent không được phép trả ra.");
+  return relation;
+}
+
+export function toAgentTicketSummary(record: TicketSummaryRecord, agentId: string): AgentTicketSummary {
+  return { ...toTicketSummary(record), relation: relationOrThrow(record, agentId) };
+}
+
+// Chọn trường theo danh sách cho phép. Ứng viên không có dự án, xét duyệt, SLA, người yêu cầu hay người phụ trách.
+export function toAgentTicketDetail(record: TicketRecord, agentId: string): AgentTicketDetail {
+  const relation = relationOrThrow(record, agentId);
+  if (relation === "ASSIGNED_TO_ME") return { ...toTicketDetail(record), relation };
+  if (record.priority === null) throw new Error("Ứng viên phải có Priority.");
+  return {
+    id: record.id,
+    subject: record.subject,
+    description: record.description,
+    priority: record.priority,
+    processingStatus: "OPEN",
+    relation,
   };
 }
 

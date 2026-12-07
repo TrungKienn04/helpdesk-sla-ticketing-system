@@ -1,7 +1,13 @@
 import type { RequestHandler } from "express";
 
 import { getAuth } from "../../shared/auth/authenticate.js";
-import { toAdminTicketDetail, toTicketDetail, toTicketSummary } from "./ticket.mapper.js";
+import {
+  toAdminTicketDetail,
+  toAgentTicketDetail,
+  toAgentTicketSummary,
+  toTicketDetail,
+  toTicketSummary,
+} from "./ticket.mapper.js";
 import type { TicketListQuery } from "./ticket.repository.js";
 import type { AcceptTicketInput, AssignTicketInput, CreateTicketInput, TicketService } from "./ticket.service.js";
 
@@ -16,17 +22,24 @@ export function createTicketController(service: TicketService) {
     const auth = getAuth(res);
     const { ticketId } = res.locals.params as { ticketId: string };
     const record = await service.getTicket(auth, ticketId);
-    res.status(200).json({ data: auth.role === "ADMIN" ? toAdminTicketDetail(record) : toTicketDetail(record) });
+    // Mapper theo vai trò chọn trường theo danh sách cho phép. Chỉ Agent nhận `relation`.
+    const data =
+      auth.role === "ADMIN"
+        ? toAdminTicketDetail(record)
+        : auth.role === "AGENT"
+          ? toAgentTicketDetail(record, auth.userId)
+          : toTicketDetail(record);
+    res.status(200).json({ data });
   };
 
   const list: RequestHandler = async (_req, res) => {
     const auth = getAuth(res);
     const query = res.locals.query as TicketListQuery;
     const { items, total } = await service.listTickets(auth, query);
-    res.status(200).json({
-      data: items.map(toTicketSummary),
-      pagination: { page: query.page, pageSize: query.pageSize, total },
-    });
+    // Chỉ Agent nhận `relation`. Admin giữ nguyên bộ 7 trường.
+    const data =
+      auth.role === "AGENT" ? items.map((item) => toAgentTicketSummary(item, auth.userId)) : items.map(toTicketSummary);
+    res.status(200).json({ data, pagination: { page: query.page, pageSize: query.pageSize, total } });
   };
 
   const reject: RequestHandler = async (req, res) => {

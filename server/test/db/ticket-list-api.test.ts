@@ -316,8 +316,9 @@ describe("GET /tickets trên MySQL thật: tìm q theo chuỗi con của subject
 });
 
 describe("GET /tickets trên MySQL thật: vai trò", () => {
-  it("Customer sở hữu ticket, Customer khác và Agent đều nhận 403, kể cả khi query sai", async () => {
-    for (const user of [fx.customerA, fx.customerB, fx.agent]) {
+  // Danh sách của Agent có suite riêng: ticket-agent-read-api.test.ts. Danh sách của Customer chưa có nên vẫn 403.
+  it("Customer sở hữu ticket và Customer khác đều nhận 403, kể cả khi query sai", async () => {
+    for (const user of [fx.customerA, fx.customerB]) {
       const response = await list(user.id, mine());
       expect(response.status).toBe(403);
       expect(response.body.error.code).toBe("FORBIDDEN");

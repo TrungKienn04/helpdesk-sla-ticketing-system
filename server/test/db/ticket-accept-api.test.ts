@@ -611,7 +611,7 @@ describe("POST /tickets/{id}/accept trên MySQL thật: thiếu policy và giớ
 });
 
 describe("POST /tickets/{id}/accept trên MySQL thật: quyền, input, projection", () => {
-  it("Customer sở hữu thấy giá trị chính thức, lý do và SLA nhưng không thấy trường vận hành; Customer khác và Agent nhận 404; Admin thấy đủ", async () => {
+  it("Customer sở hữu thấy giá trị chính thức, lý do và SLA nhưng không thấy trường vận hành; Customer khác nhận 404; Agent đọc như ứng viên; Admin thấy đủ", async () => {
     const { id } = await createPending();
     expect(
       (await acceptAs(appOn(client), fx.admin.id, id, { priority: "HIGH", slaDecision: "DEFAULT", adjustmentReason: REASON })).status,
@@ -638,7 +638,21 @@ describe("POST /tickets/{id}/accept trên MySQL thật: quyền, input, projecti
     expect(owner.body.data.review).not.toHaveProperty("reviewedByUserId");
 
     expect((await getAs(fx.customerB.id, id)).status).toBe(404);
-    expect((await getAs(fx.agent.id, id)).status).toBe(404);
+
+    // Vừa Accept nên ticket là ACCEPTED/OPEN và chưa giao: Agent đọc được như ứng viên (TicketCandidate, đúng 6 trường).
+    // Quyền đọc đầy đủ của Agent được kiểm ở ticket-agent-read-api.test.ts.
+    const agent = await getAs(fx.agent.id, id);
+    expect(agent.status).toBe(200);
+    expect(agent.body).toEqual({
+      data: {
+        id,
+        subject: "Không xuất được báo cáo",
+        description: "Màn hình báo cáo hiển thị lỗi khi xuất tệp.",
+        priority: "HIGH",
+        processingStatus: "OPEN",
+        relation: "CANDIDATE",
+      },
+    });
 
     const admin = await getAs(fx.admin.id, id);
     expect(admin.status).toBe(200);

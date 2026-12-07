@@ -74,6 +74,7 @@ async function list(userId: string | null, query = "") {
 
 const row = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
+  assignedAgentId: null,
   subject: `Ticket ${id}`,
   intakeStatus: "PENDING_REVIEW" as const,
   processingStatus: null,
@@ -274,11 +275,8 @@ describe("GET /api/v1/tickets: xác thực và vai trò", () => {
     expect(pageCalls).toEqual([]);
   });
 
-  it.each([
-    ["Customer", CUSTOMER],
-    ["Agent", AGENT],
-  ])("%s nhận 403 FORBIDDEN và không gọi repository", async (_name, userId) => {
-    const response = await list(userId);
+  it("Customer nhận 403 FORBIDDEN và không gọi repository", async () => {
+    const response = await list(CUSTOMER);
 
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe("FORBIDDEN");
@@ -287,14 +285,26 @@ describe("GET /api/v1/tickets: xác thực và vai trò", () => {
   });
 
   it("vai trò được kiểm trước validate: Customer gửi query sai vẫn nhận 403, không phải 400", async () => {
-    const response = await list(CUSTOMER, "?page=0&sort=bad&unknown=1");
+    const response = await list(CUSTOMER, "?page=0&sort=bad&unknown=1&relation=CANDIDATE");
 
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe("FORBIDDEN");
+    expect(pageCalls).toEqual([]);
   });
 
-  it("Agent gửi query sai cũng nhận 403", async () => {
-    expect((await list(AGENT, "?pageSize=1000")).status).toBe(403);
+  // Agent đọc theo phạm vi riêng (xem test/api/ticket-agent-read.test.ts). Ở đây chỉ giữ hợp đồng chung của route.
+  it("Agent không còn nhận 403: query sai bị 400 như Admin, query hợp lệ được nhận", async () => {
+    expect((await list(AGENT, "?pageSize=1000")).status).toBe(400);
+    expect((await list(AGENT)).status).toBe(200);
+  });
+
+  it("Admin gửi relation nhận 400 INVALID_REQUEST như mọi tham số ngoài hợp đồng, không gọi repository", async () => {
+    const response = await list(ADMIN, "?relation=CANDIDATE");
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("INVALID_REQUEST");
+    expect(response.body.error.details).toEqual([{ field: "relation", message: "Trường không được chấp nhận." }]);
+    expect(pageCalls).toEqual([]);
   });
 
   it("token của tài khoản không tồn tại trả 401", async () => {

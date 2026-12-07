@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import type { AcceptanceMessages, SlaProposal } from "../sla/sla-decision.js";
 import type { Priority } from "../sla/sla-options.js";
 import { type ActiveSlaPolicy, findActivePolicy } from "../sla/sla.repository.js";
+import { type TicketRelation, agentReadWhere, relationWhere } from "./ticket-access.js";
 import type { IntakeStatus, ProcessingStatus, TicketRecord, TicketSummaryRecord } from "./ticket.mapper.js";
 
 export const TICKET_SORTS = ["createdAt:desc", "createdAt:asc", "updatedAt:desc", "updatedAt:asc"] as const;
@@ -16,11 +17,14 @@ export interface TicketListQuery {
   intakeStatus?: IntakeStatus;
   processingStatus?: ProcessingStatus;
   priority?: Priority;
+  // Chỉ có tác dụng với phạm vi AGENT: thu hẹp thêm, không bao giờ mở rộng phạm vi.
+  relation?: TicketRelation;
 }
 
-// Phạm vi đọc do service quyết định từ vai trò. Nhóm này chỉ có Admin.
-// Customer (requesterId) và Agent (được giao hoặc ACCEPTED/OPEN chưa giao) sẽ thêm nhánh vào buildWhere.
-export type TicketListScope = { kind: "ALL" };
+// Phạm vi đọc do service quyết định từ vai trò đã xác thực, không lấy từ input của client.
+// ALL: Admin. AGENT: ticket giao cho chính Agent hoặc ứng viên (ticket-access.ts). Customer (requesterId) chưa có list.
+export type TicketListScope = { kind: "ALL" } | { kind: "AGENT"; agentId: string };
+export type TicketDetailScope = TicketListScope | { kind: "REQUESTER"; requesterId: string };
 
 export interface TicketPage {
   items: TicketSummaryRecord[];
@@ -151,14 +155,15 @@ export interface AssignmentOps {
 export interface TicketRepository {
   inTransaction<T>(run: (ops: TicketOps) => Promise<T>): Promise<T>;
   inAssignmentTransaction<T>(run: (ops: AssignmentOps) => Promise<T>): Promise<T>;
-  // requesterId có giá trị thì lọc theo chủ sở hữu ngay trong truy vấn. Bỏ trống là phạm vi Admin.
-  findDetail(ticketId: string, requesterId?: string): Promise<TicketRecord | null>;
+  // Phạm vi quyền được áp ngay trong truy vấn DB. Ngoài phạm vi trả null, giống ticket không tồn tại.
+  findDetail(ticketId: string, scope: TicketDetailScope): Promise<TicketRecord | null>;
   // Danh sách và tổng dùng chung một điều kiện lọc (quyền + bộ lọc) và cùng một snapshot.
   findPage(scope: TicketListScope, query: TicketListQuery): Promise<TicketPage>;
 }
 
 const summarySelect = {
   id: true,
+  assignedAgentId: true,
   subject: true,
   intakeStatus: true,
   processingStatus: true,
@@ -185,6 +190,24 @@ function scopeFilter(scope: TicketListScope): Prisma.TicketWhereInput {
   switch (scope.kind) {
     case "ALL":
       return {};
+    case "AGENT":
+      return agentReadWhere(scope.agentId);
+  }
+}
+
+// `relation` chỉ là bộ lọc thu hẹp, nằm trong AND cùng phạm vi quyền.
+function relationFilter(scope: TicketListScope, query: TicketListQuery): Prisma.TicketWhereInput {
+  return scope.kind === "AGENT" && query.relation ? relationWhere(scope.agentId, query.relation) : {};
+}
+
+function detailWhere(ticketId: string, scope: TicketDetailScope): Prisma.TicketWhereInput {
+  const id = BigInt(ticketId);
+  switch (scope.kind) {
+    case "REQUESTER":
+      return { id, requesterId: BigInt(scope.requesterId) };
+    case "ALL":
+    case "AGENT":
+      return { AND: [{ id }, scopeFilter(scope)] };
   }
 }
 
@@ -193,6 +216,7 @@ function buildWhere(scope: TicketListScope, query: TicketListQuery): Prisma.Tick
   return {
     AND: [
       scopeFilter(scope),
+      relationFilter(scope, query),
       {
         ...(query.intakeStatus && { intakeStatus: query.intakeStatus }),
         ...(query.processingStatus && { processingStatus: query.processingStatus }),
@@ -583,11 +607,8 @@ export function createTicketRepository(prisma: Pick<PrismaClient, "$transaction"
     inTransaction: (run) => prisma.$transaction((tx) => run(createOps(tx))),
     inAssignmentTransaction: (run) => prisma.$transaction((tx) => run(createAssignmentOps(tx))),
 
-    async findDetail(ticketId, requesterId) {
-      const row = await prisma.ticket.findFirst({
-        where: { id: BigInt(ticketId), ...(requesterId !== undefined && { requesterId: BigInt(requesterId) }) },
-        include: detailInclude,
-      });
+    async findDetail(ticketId, scope) {
+      const row = await prisma.ticket.findFirst({ where: detailWhere(ticketId, scope), include: detailInclude });
       return row && toRecord(row);
     },
 
@@ -607,7 +628,10 @@ export function createTicketRepository(prisma: Pick<PrismaClient, "$transaction"
         ],
         { isolationLevel: "RepeatableRead" },
       );
-      return { total, items: rows.map((row) => ({ ...row, id: String(row.id) })) };
+      return {
+        total,
+        items: rows.map((row) => ({ ...row, id: String(row.id), assignedAgentId: idOrNull(row.assignedAgentId) })),
+      };
     },
   };
 }

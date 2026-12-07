@@ -1,11 +1,12 @@
-import express, { type Router } from "express";
+import express, { type RequestHandler, type Router } from "express";
 import { z } from "zod";
 
 import type { AuthConfig } from "../../config/auth-env.js";
-import { type FindAccount, createAuthenticate, requireRole } from "../../shared/auth/authenticate.js";
+import { type FindAccount, createAuthenticate, getAuth, requireRole } from "../../shared/auth/authenticate.js";
 import { parseId } from "../../shared/ids.js";
 import { validateBody, validateParams, validateQuery } from "../../shared/validate.js";
 import { PRIORITIES } from "../sla/sla-options.js";
+import { TICKET_RELATIONS, type TicketRelation } from "./ticket-access.js";
 import { createTicketController } from "./ticket.controller.js";
 import type { IntakeStatus, ProcessingStatus } from "./ticket.mapper.js";
 import { TICKET_SORTS, type TicketListQuery, type TicketRepository } from "./ticket.repository.js";
@@ -79,41 +80,67 @@ const searchText = z
   .refine((value) => [...value.trim()].length <= 200, { error: "Tối đa 200 ký tự." })
   .transform((value) => value.trim());
 
-const listTicketsQuery = z
-  .strictObject({
-    page: queryNumber.optional(),
-    pageSize: queryNumber.optional(),
-    q: searchText.optional(),
-    intakeStatus: z.enum(INTAKE_STATUSES).optional(),
-    processingStatus: z.enum(PROCESSING_STATUSES).optional(),
-    priority: z.enum(PRIORITIES).optional(),
-    sort: z.enum(TICKET_SORTS).optional(),
-  })
-  .superRefine((value, ctx) => {
-    const page = value.page ?? 1;
-    const pageSize = value.pageSize ?? DEFAULT_PAGE_SIZE;
-    const pageOk = Number.isSafeInteger(page) && page >= 1;
-    const pageSizeOk = Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= MAX_PAGE_SIZE;
-    if (!pageOk) ctx.addIssue({ code: "custom", path: ["page"], message: "Phải là số nguyên từ 1." });
-    if (!pageSizeOk) {
-      ctx.addIssue({ code: "custom", path: ["pageSize"], message: `Phải là số nguyên từ 1 đến ${MAX_PAGE_SIZE}.` });
-    }
-    // Tích có thể vượt số nguyên an toàn khi page rất lớn; so sánh với MAX_OFFSET vẫn đúng vì số thực không tràn.
-    if (pageOk && pageSizeOk && (page - 1) * pageSize > MAX_OFFSET) {
-      ctx.addIssue({ code: "custom", path: ["page"], message: "Số trang vượt phạm vi cho phép." });
-    }
-  })
-  .transform(
-    (value): TicketListQuery => ({
-      page: value.page ?? 1,
-      pageSize: value.pageSize ?? DEFAULT_PAGE_SIZE,
-      sort: value.sort ?? "createdAt:desc",
-      ...(value.q && { q: value.q }),
-      ...(value.intakeStatus && { intakeStatus: value.intakeStatus }),
-      ...(value.processingStatus && { processingStatus: value.processingStatus }),
-      ...(value.priority && { priority: value.priority }),
-    }),
-  );
+const listQueryShape = {
+  page: queryNumber.optional(),
+  pageSize: queryNumber.optional(),
+  q: searchText.optional(),
+  intakeStatus: z.enum(INTAKE_STATUSES).optional(),
+  processingStatus: z.enum(PROCESSING_STATUSES).optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  sort: z.enum(TICKET_SORTS).optional(),
+};
+
+// Dạng chung của query đã parse, dùng cho cả hai schema bên dưới.
+interface ParsedListQuery {
+  page?: number | undefined;
+  pageSize?: number | undefined;
+  q?: string | undefined;
+  intakeStatus?: IntakeStatus | undefined;
+  processingStatus?: ProcessingStatus | undefined;
+  priority?: (typeof PRIORITIES)[number] | undefined;
+  sort?: (typeof TICKET_SORTS)[number] | undefined;
+  relation?: TicketRelation | undefined;
+}
+
+function checkPaging(value: ParsedListQuery, ctx: z.RefinementCtx): void {
+  const page = value.page ?? 1;
+  const pageSize = value.pageSize ?? DEFAULT_PAGE_SIZE;
+  const pageOk = Number.isSafeInteger(page) && page >= 1;
+  const pageSizeOk = Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= MAX_PAGE_SIZE;
+  if (!pageOk) ctx.addIssue({ code: "custom", path: ["page"], message: "Phải là số nguyên từ 1." });
+  if (!pageSizeOk) {
+    ctx.addIssue({ code: "custom", path: ["pageSize"], message: `Phải là số nguyên từ 1 đến ${MAX_PAGE_SIZE}.` });
+  }
+  // Tích có thể vượt số nguyên an toàn khi page rất lớn; so sánh với MAX_OFFSET vẫn đúng vì số thực không tràn.
+  if (pageOk && pageSizeOk && (page - 1) * pageSize > MAX_OFFSET) {
+    ctx.addIssue({ code: "custom", path: ["page"], message: "Số trang vượt phạm vi cho phép." });
+  }
+}
+
+const toListQuery = (value: ParsedListQuery): TicketListQuery => ({
+  page: value.page ?? 1,
+  pageSize: value.pageSize ?? DEFAULT_PAGE_SIZE,
+  sort: value.sort ?? "createdAt:desc",
+  ...(value.q && { q: value.q }),
+  ...(value.intakeStatus && { intakeStatus: value.intakeStatus }),
+  ...(value.processingStatus && { processingStatus: value.processingStatus }),
+  ...(value.priority && { priority: value.priority }),
+  ...(value.relation && { relation: value.relation }),
+});
+
+// Admin: không có `relation`, nên gửi `relation` bị từ chối như mọi tham số ngoài hợp đồng.
+const adminListQuery = z.strictObject(listQueryShape).superRefine(checkPaging).transform(toListQuery);
+// Agent: thêm `relation`. Không có `agentId`: danh tính Agent luôn lấy từ token, và strictObject từ chối tham số lạ.
+const agentListQuery = z
+  .strictObject({ ...listQueryShape, relation: z.enum(TICKET_RELATIONS).optional() })
+  .superRefine(checkPaging)
+  .transform(toListQuery);
+
+// Chạy sau requireRole nên chỉ còn Admin hoặc Agent. Customer đã nhận 403 trước khi tới đây.
+const validateAdminListQuery = validateQuery(adminListQuery);
+const validateAgentListQuery = validateQuery(agentListQuery);
+const validateListQuery: RequestHandler = (req, res, next) =>
+  (getAuth(res).role === "AGENT" ? validateAgentListQuery : validateAdminListQuery)(req, res, next);
 
 export interface TicketRouterDeps {
   config: AuthConfig;
@@ -130,9 +157,9 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
   const router = express.Router();
   // Thứ tự: xác thực → vai trò → validation → service.
   router.post("/", authenticate, requireRole("CUSTOMER"), validateBody(createTicketBody), controller.create);
-  // Tạm thời chỉ Admin (hàng đợi xét duyệt). Customer và Agent nhận 403 trước khi validate query.
-  router.get("/", authenticate, requireRole("ADMIN"), validateQuery(listTicketsQuery), controller.list);
-  // Agent qua cổng vai trò rồi nhận 404 ở service, vì phạm vi đọc của Agent thuộc nhóm xét duyệt, phân công.
+  // Admin (hàng đợi xét duyệt) và Agent (ứng viên + ticket của mình). Customer nhận 403 trước khi validate query.
+  router.get("/", authenticate, requireRole("ADMIN", "AGENT"), validateListQuery, controller.list);
+  // Phạm vi đọc theo vai trò được áp trong service và truy vấn: ngoài phạm vi nhận 404.
   router.get(
     "/:ticketId",
     authenticate,
