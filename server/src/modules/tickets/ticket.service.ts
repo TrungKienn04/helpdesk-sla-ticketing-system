@@ -8,9 +8,16 @@ import {
   decideTargets,
 } from "../sla/sla-decision.js";
 import { type Priority, isAllowedTarget } from "../sla/sla-options.js";
-import { relationOf } from "./ticket-access.js";
+import { isClaimable, relationOf } from "./ticket-access.js";
 import type { TicketRecord } from "./ticket.mapper.js";
-import type { TicketDetailScope, TicketListQuery, TicketPage, TicketRepository } from "./ticket.repository.js";
+import type {
+  ClaimListQuery,
+  ClaimPage,
+  TicketDetailScope,
+  TicketListQuery,
+  TicketPage,
+  TicketRepository,
+} from "./ticket.repository.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -54,6 +61,25 @@ export interface TicketService {
   // Chỉ Admin, phân công ban đầu (docs/04 mục 8.6). Thứ tự: khóa ticket (404) → đã có assignee (409 ALREADY_ASSIGNED)
   // → ACCEPTED/OPEN (409 STATE_CONFLICT) → khóa Agent (422 INVALID_AGENT) → ghi. Mọi lỗi kiểm tra xảy ra trước lần ghi đầu.
   assignTicket(auth: AuthContext, ticketId: string, input: AssignTicketInput): Promise<Assignment>;
+  // Chỉ Agent (docs/04 mục 8.4). Phạm vi đọc kiểm trước giao dịch: không tồn tại hoặc ngoài phạm vi → 404. Trong giao dịch:
+  // khóa ticket (404) → đã có assignee (409 ALREADY_ASSIGNED) → còn là ứng viên (409 STATE_CONFLICT) → khóa user,
+  // phải là Agent ACTIVE (403) → claim PENDING của chính Agent (409 CLAIM_ALREADY_PENDING) → ghi claim và event.
+  // Mọi lỗi kiểm tra xảy ra trước lần ghi đầu. Claim PENDING không đổi assignee và không cấp quyền xử lý.
+  requestClaim(auth: AuthContext, ticketId: string): Promise<Claim>;
+  // Chỉ Agent, chỉ đọc claim của chính mình (docs/05 mục 11). Không tra ticket và không kiểm quyền đọc ticket:
+  // ticket không tồn tại hoặc chỉ có claim của người khác cho danh sách rỗng, không phải 404.
+  listMyClaims(auth: AuthContext, query: ClaimListQuery): Promise<ClaimPage>;
+}
+
+// docs/05 mục 10: Claim ở trạng thái vừa tạo. Chưa có quyết định nên reviewedAt và decisionReason luôn null.
+export interface Claim {
+  id: string;
+  ticketId: string;
+  agentId: string;
+  status: "PENDING";
+  requestedAt: Date;
+  reviewedAt: null;
+  decisionReason: null;
 }
 
 export interface AssignTicketInput {
@@ -154,6 +180,12 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
       }
       if (auth.role === "AGENT") return repository.findPage({ kind: "AGENT", agentId: auth.userId }, query);
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+    },
+
+    async listMyClaims(auth, query) {
+      // Route đã chặn vai trò. Kiểm lại để phạm vi đọc không phụ thuộc vào cấu hình route.
+      if (auth.role !== "AGENT") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      return repository.findClaimPage(auth.userId, query);
     },
 
     async rejectTicket(auth, ticketId, rejectionReason) {
@@ -323,6 +355,56 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
           },
         });
         return { ticketId, assignedAgentId: agentId, assignedAt };
+      });
+    },
+
+    async requestClaim(auth, ticketId) {
+      if (auth.role !== "AGENT") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      const agentId = auth.userId;
+
+      // Phạm vi đọc xác định khi tiếp nhận, ngoài giao dịch để lần đọc này không tạo snapshot cho giao dịch bên dưới.
+      // Chưa đủ để ghi: mọi điều kiện được kiểm lại sau khi giữ khóa.
+      const facts = await repository.findReadableFacts(ticketId, agentId);
+      if (!facts || relationOf(facts, agentId) === null) throw notFound();
+
+      return repository.inClaimTransaction(async (ops) => {
+        // 1. Khóa ticket trước mọi truy cập khác.
+        const locked = await ops.lockTicketForClaim(ticketId);
+        if (!locked) throw notFound();
+        // Đã có assignee (kể cả chính Agent, mọi trạng thái xử lý) luôn trả ALREADY_ASSIGNED.
+        if (locked.assignedAgentId !== null) {
+          throw new AppError(409, "ALREADY_ASSIGNED", "Ticket đã có người phụ trách.");
+        }
+        if (!isClaimable(locked)) {
+          throw new AppError(409, "STATE_CONFLICT", "Ticket không ở trạng thái có thể đăng ký nhận.");
+        }
+
+        // 2. Khóa chia sẻ dòng user: tài khoản có thể bị vô hiệu hóa sau khi qua authenticate.
+        const agent = await ops.lockAgentForClaim(agentId);
+        if (!agent || agent.role !== "AGENT" || agent.status !== "ACTIVE") {
+          throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+        }
+
+        // 3. Chỉ claim PENDING của chính Agent chặn. Claim của Agent khác hoặc đã kết thúc không chặn.
+        const duplicate = new AppError(409, "CLAIM_ALREADY_PENDING", "Bạn đã có yêu cầu đăng ký nhận ticket này đang chờ.");
+        if (await ops.hasPendingClaim(ticketId, agentId)) throw duplicate;
+
+        // 4. requestedAt lấy đúng một lần, sau khi giữ khóa và qua mọi kiểm tra. Dùng cho claim và event.
+        const requestedAt = now();
+        const created = await ops.insertPendingClaim({ ticketId, agentId, requestedAt });
+        // Lớp chặn cuối: DB báo đúng chỉ mục unique của claim PENDING. Lỗi khác đã đi lên qua xử lý lỗi chung.
+        if (created.kind === "DUPLICATE_PENDING") throw duplicate;
+        await ops.recordClaimRequested({ ticketId, agentId, claimId: created.claimId, requestedAt });
+
+        return {
+          id: created.claimId,
+          ticketId,
+          agentId,
+          status: "PENDING",
+          requestedAt,
+          reviewedAt: null,
+          decisionReason: null,
+        };
       });
     },
   };

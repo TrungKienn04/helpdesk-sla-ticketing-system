@@ -120,9 +120,18 @@ const repository: TicketRepository = {
   async inAssignmentTransaction() {
     throw new Error("Reject không được mở giao dịch phân công.");
   },
+  async inClaimTransaction() {
+    throw new Error("Reject không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    throw new Error("Reject không được đọc phạm vi claim.");
+  },
   async findDetail() {
     calls.push("findDetail");
     return null;
+  },
+  async findClaimPage() {
+    throw new Error("Reject không được đọc claim.");
   },
   async findPage() {
     calls.push("findPage");

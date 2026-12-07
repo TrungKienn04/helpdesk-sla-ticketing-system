@@ -110,6 +110,12 @@ const repository: TicketRepository = {
   async inAssignmentTransaction() {
     throw new Error("Tạo và đọc ticket không được mở giao dịch phân công.");
   },
+  async inClaimTransaction() {
+    throw new Error("Tạo và đọc ticket không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    throw new Error("Tạo và đọc ticket không được đọc phạm vi claim.");
+  },
   async findDetail(ticketId, scope) {
     calls.push("findDetail");
     detailScopes.push(scope);
@@ -118,6 +124,9 @@ const repository: TicketRepository = {
     return record && (scope.kind !== "REQUESTER" || record.requesterId === scope.requesterId) ? record : null;
   },
   // Danh sách được kiểm ở ticket-list.test.ts. Ở đây chỉ để thỏa kiểu và bắt lời gọi ngoài ý muốn.
+  async findClaimPage() {
+    throw new Error("Test ticket không được đọc danh sách claim.");
+  },
   async findPage() {
     calls.push("findPage");
     return { items: [], total: 0 };

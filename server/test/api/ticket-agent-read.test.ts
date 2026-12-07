@@ -150,6 +150,14 @@ const repository: TicketRepository = {
     writeCalls.push("inAssignmentTransaction");
     throw new Error("Đọc ticket không được mở giao dịch phân công.");
   },
+  async inClaimTransaction() {
+    writeCalls.push("inClaimTransaction");
+    throw new Error("Đọc ticket không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    writeCalls.push("findReadableFacts");
+    throw new Error("Đọc ticket không được đọc phạm vi claim.");
+  },
   async findDetail(ticketId, scope) {
     detailCalls.push({ ticketId, scope });
     const record = dataset.find((item) => item.id === ticketId);
@@ -157,6 +165,9 @@ const repository: TicketRepository = {
     if (scope.kind === "REQUESTER" && record.requesterId !== scope.requesterId) return null;
     if (scope.kind === "AGENT" && !ignoreScope && !visibleToAgent(record, scope.agentId)) return null;
     return record;
+  },
+  async findClaimPage() {
+    throw new Error("Đọc ticket của Agent không được đọc danh sách claim.");
   },
   async findPage(scope, query) {
     listCalls.push({ scope, query });

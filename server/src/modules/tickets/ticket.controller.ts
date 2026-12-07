@@ -8,8 +8,21 @@ import {
   toTicketDetail,
   toTicketSummary,
 } from "./ticket.mapper.js";
-import type { TicketListQuery } from "./ticket.repository.js";
+import type { ClaimListQuery, ClaimRecord, TicketListQuery } from "./ticket.repository.js";
 import type { AcceptTicketInput, AssignTicketInput, CreateTicketInput, TicketService } from "./ticket.service.js";
+
+// docs/05 mục 1: Claim. Chọn trường theo danh sách cho phép, dùng chung cho 201 (tạo) và 200 (danh sách).
+function toClaim(claim: ClaimRecord) {
+  return {
+    id: claim.id,
+    ticketId: claim.ticketId,
+    agentId: claim.agentId,
+    status: claim.status,
+    requestedAt: claim.requestedAt.toISOString(),
+    reviewedAt: claim.reviewedAt?.toISOString() ?? null,
+    decisionReason: claim.decisionReason,
+  };
+}
 
 export function createTicketController(service: TicketService) {
   const create: RequestHandler = async (req, res) => {
@@ -73,5 +86,20 @@ export function createTicketController(service: TicketService) {
     });
   };
 
-  return { create, get, list, reject, accept, assign };
+  const requestClaim: RequestHandler = async (_req, res) => {
+    const auth = getAuth(res);
+    const { ticketId } = res.locals.params as { ticketId: string };
+    // Body đã qua validateBody: không có hoặc {}. Agent ID chỉ lấy từ danh tính đã xác thực.
+    const claim = await service.requestClaim(auth, ticketId);
+    res.status(201).json({ data: toClaim(claim) });
+  };
+
+  const listMyClaims: RequestHandler = async (_req, res) => {
+    const auth = getAuth(res);
+    const query = res.locals.query as ClaimListQuery;
+    const { items, total } = await service.listMyClaims(auth, query);
+    res.status(200).json({ data: items.map(toClaim), pagination: { page: query.page, pageSize: query.pageSize, total } });
+  };
+
+  return { create, get, list, reject, accept, assign, requestClaim, listMyClaims };
 }

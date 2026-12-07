@@ -53,9 +53,20 @@ const repository: TicketRepository = {
     otherCalls.push("inAssignmentTransaction");
     throw new Error("Danh sách không được mở giao dịch phân công.");
   },
+  async inClaimTransaction() {
+    otherCalls.push("inClaimTransaction");
+    throw new Error("Danh sách không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    otherCalls.push("findReadableFacts");
+    throw new Error("Danh sách không được đọc phạm vi claim.");
+  },
   async findDetail() {
     otherCalls.push("findDetail");
     return null;
+  },
+  async findClaimPage() {
+    throw new Error("Danh sách ticket không được đọc danh sách claim.");
   },
   async findPage(scope, query) {
     pageCalls.push({ scope, query });
