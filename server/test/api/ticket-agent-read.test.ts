@@ -169,6 +169,13 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Đọc ticket của Agent không được đọc danh sách claim.");
   },
+  async inClaimDecisionTransaction() {
+    writeCalls.push("inClaimDecisionTransaction");
+    throw new Error("Đọc ticket của Agent không được quyết định claim.");
+  },
+  async findTicketClaimPage() {
+    throw new Error("Đọc ticket của Agent không được đọc claim của ticket.");
+  },
   async findPage(scope, query) {
     listCalls.push({ scope, query });
     let rows = dataset;

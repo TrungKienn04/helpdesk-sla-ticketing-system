@@ -95,8 +95,8 @@ Ví dụ trả lỗi khi mã dự án không có trong phạm vi của Customer 
 | `POST /tickets/{ticketId}/claim-requests`                   | Agent đang hoạt động | Body trống → `201` với yêu cầu `PENDING`.                                                                                                                           |
 | `GET /me/claim-requests`                                    | Agent                | `200` với danh sách yêu cầu của Agent hiện tại, lọc tùy chọn theo `status` và `ticketId`. Vẫn xem được quyết định với yêu cầu cũ mà không mở rộng quyền đọc ticket. |
 | `GET /tickets/{ticketId}/claim-requests`                    | Admin                | `200` với danh sách yêu cầu trên ticket.                                                                                                                            |
-| `POST /tickets/{ticketId}/claim-requests/{claimId}/approve` | Admin                | Body trống → `200` với yêu cầu `APPROVED` và `assignedAgentId` của ticket.                                                                                          |
-| `POST /tickets/{ticketId}/claim-requests/{claimId}/reject`  | Admin                | `{ decisionReason? }` → `200` với yêu cầu `REJECTED`.                                                                                                               |
+| `POST /tickets/{ticketId}/claim-requests/{claimId}/approve` | Admin                | Body trống → `200` với `{ claim, assignment }`: yêu cầu `APPROVED` và phân công.                                                                                    |
+| `POST /tickets/{ticketId}/claim-requests/{claimId}/reject`  | Admin                | `{ decisionReason }` bắt buộc → `200` với yêu cầu `REJECTED`.                                                                                                               |
 | `POST /tickets/{ticketId}/assignment`                       | Admin                | `{ agentId, reason? }` → `201` với thông tin phân công ban đầu.                                                                                                     |
 
 - **Chấp nhận.** Chỉ từ `PENDING_REVIEW`. Admin chọn `PROPOSED` hoặc `DEFAULT` cho `slaDecision`. Với `PROPOSED`, đề xuất được giữ nếu Priority không đổi và các giá trị vẫn hợp lệ. Nếu chọn `DEFAULT`, đổi Priority hoặc đề xuất hết hợp lệ, server dùng cặp mốc mặc định hiện hành của Priority cuối cùng. Nếu giá trị cuối khác đề xuất, yêu cầu `adjustmentReason`. Thiếu lý do trả `422` và giữ nguyên trạng thái. API trả giá trị thực tế đã áp dụng để giao diện hiển thị đúng.
@@ -681,9 +681,9 @@ Authorization: Bearer <accessToken>
 | Thành phần  | Hợp đồng                                |
 | ----------- | --------------------------------------- |
 | Path params | `ticketId: Id`                          |
-| Query       | Phân trang.                             |
+| Query       | `page`, `pageSize`. Không có `status`, `ticketId` hay `sort`. |
 | Body        | Trống.                                  |
-| Thành công  | `200` với `List<Claim>` trên ticket.    |
+| Thành công  | `200` với `List<Claim>` trên ticket, mọi trạng thái claim, thứ tự cố định `requestedAt` giảm dần rồi `id` giảm dần. Ticket chưa có claim hoặc trang vượt cuối trả `data` rỗng, `total` giữ nguyên. |
 | Lỗi chính   | 404 NOT_FOUND nếu ticket không tồn tại. |
 
 ```http
@@ -701,7 +701,9 @@ Authorization: Bearer <accessToken>
 | Query       | —                                                                                                        |
 | Body        | Trống.                                                                                                   |
 | Thành công  | `200` với `Success<ClaimApproval>`.                                                                      |
-| Lỗi chính   | 404 NOT_FOUND nếu claim không thuộc ticket, 409 STATE_CONFLICT hoặc ALREADY_ASSIGNED, 422 INVALID_AGENT. |
+| Lỗi chính   | 404 NOT_FOUND nếu ticket không tồn tại hoặc claim không thuộc ticket, 409 ALREADY_ASSIGNED nếu ticket đã có người phụ trách, 409 STATE_CONFLICT nếu claim không còn `PENDING` hoặc ticket không ở `ACCEPTED/OPEN`, 422 INVALID_AGENT nếu Agent đăng ký không còn hoạt động. |
+
+**Thứ tự lỗi** 404 → `ALREADY_ASSIGNED` → `STATE_CONFLICT` → `INVALID_AGENT`. Bên thua cuộc đua với phân công khác nhận `ALREADY_ASSIGNED`. Khi `INVALID_AGENT`, thao tác rollback và claim giữ `PENDING` để Admin xử lý. Claim cạnh tranh bị hủy mang `decisionReason` là `Ticket đã được phân công cho Agent khác.`.
 
 **Thông báo** Đúng một `TICKET_ASSIGNED` cho Agent được giao, ghi cùng giao dịch. Claim bị hủy không tạo thông báo.
 
@@ -718,11 +720,11 @@ Authorization: Bearer <accessToken>
 | ----------- | --------------------------------------------------------------------------------------- |
 | Path params | `ticketId: Id`, `claimId: Id`                                                           |
 | Query       | —                                                                                       |
-| Body        | `decisionReason?: string`. Có thể bỏ cả body hoặc gửi `{}` nếu không cung cấp lý do.    |
+| Body        | `decisionReason: string` bắt buộc, trim trước khi kiểm, 1 đến 4.000 code point. Thiếu, rỗng hoặc có trường ngoài hợp đồng trả 422. |
 | Thành công  | `200` với `Success<Claim>` ở REJECTED.                                                  |
-| Lỗi chính   | 404 NOT_FOUND nếu claim không thuộc ticket, 409 STATE_CONFLICT nếu claim không còn chờ. |
+| Lỗi chính   | 404 NOT_FOUND nếu ticket không tồn tại hoặc claim không thuộc ticket, 409 STATE_CONFLICT nếu claim không còn chờ, 422 VALIDATION_ERROR nếu `decisionReason` thiếu, rỗng sau khi trim hoặc quá dài. |
 
-**Thông báo** Một `CLAIM_REJECTED` cho Agent gửi yêu cầu, dùng câu chung, ghi cùng giao dịch.
+**Thông báo** Một `CLAIM_REJECTED` cho Agent gửi yêu cầu, nội dung `Yêu cầu nhận ticket của bạn đã bị từ chối.`, không chép `decisionReason`, ghi cùng giao dịch. Sự kiện `CLAIM_REJECTED` của nhân viên cũng không chứa `decisionReason`. Thao tác không ghi bảng `tickets`.
 
 ```http
 POST /api/v1/tickets/104/claim-requests/301/reject

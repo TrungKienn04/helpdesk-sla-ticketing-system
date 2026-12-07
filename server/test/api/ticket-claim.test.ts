@@ -130,6 +130,12 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Tạo claim không được liệt kê claim.");
   },
+  async inClaimDecisionTransaction() {
+    throw new Error("Tạo claim không được quyết định claim.");
+  },
+  async findTicketClaimPage() {
+    throw new Error("Tạo claim không được liệt kê claim của ticket.");
+  },
   async findPage() {
     throw new Error("Claim không được liệt kê ticket.");
   },

@@ -68,6 +68,13 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Danh sách ticket không được đọc danh sách claim.");
   },
+  async inClaimDecisionTransaction() {
+    otherCalls.push("inClaimDecisionTransaction");
+    throw new Error("Danh sách ticket không được quyết định claim.");
+  },
+  async findTicketClaimPage() {
+    throw new Error("Danh sách ticket không được đọc claim của ticket.");
+  },
   async findPage(scope, query) {
     pageCalls.push({ scope, query });
     return nextPage;

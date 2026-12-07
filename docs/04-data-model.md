@@ -310,7 +310,7 @@ Lưu yêu cầu đăng ký nhận ticket `ACCEPTED/OPEN` chưa có người ph�
 | `requested_at`        | `DATETIME(3)`, bắt buộc        | Thời điểm gửi yêu cầu.                              |
 | `reviewed_by_user_id` | FK → `users.id`, cho phép null | Admin ra quyết định.                                |
 | `reviewed_at`         | `DATETIME(3)`, cho phép null   | Thời điểm ra quyết định.                            |
-| `decision_reason`     | `TEXT`, cho phép null          | Giải thích tùy chọn khi từ chối hoặc hủy.           |
+| `decision_reason`     | `TEXT`, cho phép null          | Bắt buộc khi `REJECTED`: lý do của Admin, đã trim, 1 đến 4.000 code point. Khi `CANCELLED`: lý do hệ thống cố định. Null ở `PENDING` và `APPROVED`. Service kiểm tra quy tắc này, cột không có ràng buộc `CHECK`. |
 | `created_at`          | `DATETIME(3)`, bắt buộc        | Thời điểm tạo bản ghi.                              |
 | `updated_at`          | `DATETIME(3)`, bắt buộc        | Thời điểm cập nhật trạng thái gần nhất.             |
 
@@ -846,27 +846,29 @@ Yêu cầu đang chờ chưa cấp quyền xử lý ticket cho Agent.
 
 Trong cùng một giao dịch:
 
-1. Khóa ticket và bản ghi đăng ký liên quan.
-2. Kiểm tra yêu cầu vẫn ở `PENDING`.
-3. Kiểm tra ticket vẫn ở `ACCEPTED/OPEN` và chưa có người phụ trách.
-4. Kiểm tra Agent đăng ký vẫn đủ điều kiện.
-5. Gán `tickets.assigned_agent_id` bằng ID Agent đăng ký.
-6. Đặt yêu cầu thành `APPROVED` và ghi Admin xét duyệt cùng thời điểm.
-7. Hủy các yêu cầu cạnh tranh đang chờ nhưng không còn đủ điều kiện.
-8. Thêm bản ghi `ticket_assignment_history`.
-9. Thêm `CLAIM_APPROVED` và các sự kiện phân công tương ứng.
-10. Tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được duyệt. Không tạo thông báo riêng cho claim được duyệt hoặc claim bị hủy.
-11. Commit giao dịch.
+1. Khóa ticket. Ticket không tồn tại trả `404 NOT_FOUND`.
+2. Khóa bản ghi đăng ký với điều kiện `id` và `ticket_id`. Yêu cầu không tồn tại hoặc thuộc ticket khác trả `404 NOT_FOUND`.
+3. Kiểm tra ticket chưa có người phụ trách. Nếu đã có, trả `409 ALREADY_ASSIGNED`, kể cả khi yêu cầu đã không còn `PENDING` vì thao tác khác đã phân công trước.
+4. Kiểm tra yêu cầu vẫn ở `PENDING` và ticket vẫn ở `ACCEPTED/OPEN`. Nếu không, trả `409 STATE_CONFLICT`.
+5. Khóa chia sẻ dòng user của Agent đăng ký và kiểm tra Agent đang hoạt động. Nếu không, trả `422 INVALID_AGENT`, rollback toàn bộ giao dịch và giữ yêu cầu ở `PENDING` để Admin xử lý (ví dụ từ chối).
+6. Gán `tickets.assigned_agent_id` bằng ID Agent đăng ký.
+7. Đặt yêu cầu thành `APPROVED` và ghi Admin xét duyệt cùng thời điểm. Bước này luôn trước bước hủy yêu cầu cạnh tranh.
+8. Hủy mọi yêu cầu cạnh tranh còn `PENDING` trên ticket vì ticket đã có người phụ trách. Mỗi yêu cầu bị hủy ghi `decision_reason` là `Ticket đã được phân công cho Agent khác.`.
+9. Thêm bản ghi `ticket_assignment_history` với `source = CLAIM_APPROVAL` và `claim_request_id` là yêu cầu được duyệt.
+10. Thêm các sự kiện `STAFF_ONLY` theo thứ tự: `CLAIM_APPROVED`, `TICKET_ASSIGNED`, rồi một `CLAIM_CANCELLED` cho từng yêu cầu bị hủy.
+11. Tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được duyệt. Không tạo thông báo riêng cho claim được duyệt hoặc claim bị hủy.
+12. Commit giao dịch.
 
-Nếu thao tác khác đã phân công trước, trả lỗi xung đột và giữ nguyên phân công hiện tại.
+Thứ tự kiểm tra ở các bước 1 đến 5 là thứ tự ưu tiên lỗi. Bên thua cuộc đua với thao tác phân công khác nhận `ALREADY_ASSIGNED` trước `STATE_CONFLICT`. Lỗi ở bất kỳ bước ghi bắt buộc nào làm rollback cả giao dịch và giữ nguyên phân công hiện tại.
 
 **Khi từ chối claim**, trong cùng một giao dịch:
 
-1. Khóa ticket và bản ghi đăng ký liên quan.
-2. Kiểm tra yêu cầu vẫn ở `PENDING`.
-3. Đặt yêu cầu thành `REJECTED`, ghi Admin, thời điểm và lý do nếu có.
-4. Thêm sự kiện `CLAIM_REJECTED` và thông báo `CLAIM_REJECTED` cho Agent gửi yêu cầu.
-5. Commit giao dịch.
+1. Khóa ticket. Ticket không tồn tại trả `404 NOT_FOUND`.
+2. Khóa bản ghi đăng ký với điều kiện `id` và `ticket_id`. Yêu cầu không tồn tại hoặc thuộc ticket khác trả `404 NOT_FOUND`.
+3. Kiểm tra yêu cầu vẫn ở `PENDING`. Nếu không, trả `409 STATE_CONFLICT`. Không kiểm tra trạng thái hay người phụ trách của ticket.
+4. Đặt yêu cầu thành `REJECTED`, ghi Admin, thời điểm và `decision_reason` bắt buộc (đã trim, 1 đến 4.000 code point). Thiếu hoặc rỗng trả `422 VALIDATION_ERROR` trước khi mở giao dịch.
+5. Thêm sự kiện `CLAIM_REJECTED` (`STAFF_ONLY`, không chứa `decision_reason`) và thông báo `CLAIM_REJECTED` cho Agent gửi yêu cầu, nội dung `Yêu cầu nhận ticket của bạn đã bị từ chối.`. Không ghi bảng `tickets`.
+6. Commit giao dịch. Nếu ghi sự kiện hoặc thông báo thất bại, rollback và yêu cầu vẫn ở `PENDING`.
 
 ### 8.6 Admin phân công trực tiếp
 

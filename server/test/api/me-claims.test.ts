@@ -72,6 +72,14 @@ const repository: TicketRepository = {
     claimCalls.push({ agentId, query });
     return nextPage;
   },
+  async inClaimDecisionTransaction() {
+    otherCalls.push("inClaimDecisionTransaction");
+    throw new Error("Đọc claim của Agent không được quyết định claim.");
+  },
+  async findTicketClaimPage() {
+    otherCalls.push("findTicketClaimPage");
+    throw new Error("Đọc claim của Agent không được đọc claim của ticket.");
+  },
 };
 
 const app = () =>

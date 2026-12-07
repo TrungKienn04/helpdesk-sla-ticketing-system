@@ -122,6 +122,12 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Phân công không được đọc danh sách claim.");
   },
+  async inClaimDecisionTransaction() {
+    throw new Error("Phân công không được quyết định claim.");
+  },
+  async findTicketClaimPage() {
+    throw new Error("Phân công không được đọc claim của ticket.");
+  },
   async findPage() {
     throw new Error("Phân công không được liệt kê ticket.");
   },

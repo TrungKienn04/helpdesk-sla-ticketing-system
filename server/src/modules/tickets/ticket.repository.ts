@@ -43,6 +43,12 @@ export interface ClaimListQuery {
 }
 
 // docs/05 mục 1: đúng bảy trường của Claim. Không mang trường nội bộ hay dữ liệu ticket.
+// Đã validate ở route. Chỉ có phân trang: ticketId nằm ở tham số riêng của repository.
+export interface TicketClaimListQuery {
+  page: number;
+  pageSize: number;
+}
+
 export interface ClaimRecord {
   id: string;
   ticketId: string;
@@ -146,7 +152,7 @@ export interface LockedAgentRow {
 
 // Dữ liệu sự kiện do service dựng sẵn. Repository chỉ ghi lại, không thêm trường nào.
 export interface AssignmentEventInput {
-  eventType: "TICKET_ASSIGNED" | "CLAIM_CANCELLED";
+  eventType: "CLAIM_APPROVED" | "TICKET_ASSIGNED" | "CLAIM_CANCELLED";
   beforeData: Record<string, string | number | null>;
   afterData: Record<string, string | number | null>;
   metadata: Record<string, string | number | null>;
@@ -196,10 +202,68 @@ export interface ClaimOps {
   recordClaimRequested(input: { ticketId: string; agentId: string; claimId: string; requestedAt: Date }): Promise<void>;
 }
 
+// Claim đọc sau khi khóa hàng. Chỉ chứa dữ liệu service cần để quyết định.
+export interface LockedClaim {
+  agentId: string;
+  status: ClaimStatus;
+}
+
+export interface ClaimRejectionInput {
+  ticketId: string;
+  claimId: string;
+  // Agent gửi claim, người nhận thông báo.
+  agentId: string;
+  adminId: string;
+  // Một mốc thời gian cho claim, sự kiện và thông báo.
+  decidedAt: Date;
+  // Đã trim, 1 đến 4000 code point. Chỉ lưu ở claim, không đưa vào sự kiện hay thông báo.
+  decisionReason: string;
+  notification: { title: string; body: string };
+}
+
+// Ghi lịch sử, sự kiện và thông báo của duyệt claim (docs/04 mục 8.5). Service dựng sẵn sự kiện; repository chỉ ghi lại.
+export interface ClaimApprovalRecord {
+  ticketId: string;
+  // Claim được duyệt: lưu vào claim_request_id của lịch sử phân công.
+  claimId: string;
+  agentId: string;
+  adminId: string;
+  // Một mốc thời gian cho gán ticket, claim, lịch sử, sự kiện và thông báo.
+  approvedAt: Date;
+  // Đã sắp theo thứ tự ghi. Mọi sự kiện STAFF_ONLY, actor là Admin, createdAt là approvedAt.
+  events: AssignmentEventInput[];
+  notification: { title: string; body: string };
+}
+
+// Các thao tác của Admin quyết định claim, cùng một giao dịch. Service quyết định thứ tự và điều kiện (docs/04 mục 8.5).
+export interface ClaimDecisionOps {
+  // SELECT ... FOR UPDATE. Phải là lần truy cập ticket đầu tiên. null khi ticket không tồn tại.
+  lockTicketForClaimDecision(ticketId: string): Promise<LockedAssignmentTicket | null>;
+  // SELECT ... FOR UPDATE, chỉ sau khi đã khóa ticket. Điều kiện gồm cả ticket_id: null khi claim không tồn tại
+  // hoặc thuộc ticket khác.
+  lockClaim(ticketId: string, claimId: string): Promise<LockedClaim | null>;
+  // Cập nhật có điều kiện (ID, ticket_id, PENDING) sang REJECTED rồi đọc lại. null khi không khớp dòng nào.
+  rejectClaimIfPending(input: ClaimRejectionInput): Promise<ClaimRecord | null>;
+  // Một sự kiện CLAIM_REJECTED (STAFF_ONLY, không chứa lý do) và đúng một thông báo cho Agent gửi claim.
+  recordClaimRejected(input: ClaimRejectionInput): Promise<void>;
+  // SELECT ... FOR SHARE trên dòng user của Agent đăng ký. Chỉ gọi sau khi đã khóa ticket và claim. null khi không tồn tại.
+  lockAgentForClaimDecision(agentId: string): Promise<LockedAgentRow | null>;
+  // Cập nhật có điều kiện (ID, ACCEPTED/OPEN, assignee null). false khi không khớp dòng nào.
+  assignIfUnassigned(input: { ticketId: string; agentId: string; assignedAt: Date }): Promise<boolean>;
+  // Cập nhật có điều kiện (ID, ticket_id, PENDING) sang APPROVED, decision_reason null, rồi đọc lại. null khi không khớp.
+  approveClaimIfPending(input: { ticketId: string; claimId: string; adminId: string; approvedAt: Date }): Promise<ClaimRecord | null>;
+  findPendingClaimIds(ticketId: string): Promise<string[]>;
+  // Hủy đúng các claim PENDING được liệt kê. Trả số dòng thực sự cập nhật.
+  cancelClaims(input: { claimIds: string[]; adminId: string; at: Date; reason: string }): Promise<number>;
+  // Ghi lịch sử (source CLAIM_APPROVAL, claim_request_id), các sự kiện và đúng một thông báo cho Agent được giao.
+  recordClaimApproval(input: ClaimApprovalRecord): Promise<void>;
+}
+
 export interface TicketRepository {
   inTransaction<T>(run: (ops: TicketOps) => Promise<T>): Promise<T>;
   inAssignmentTransaction<T>(run: (ops: AssignmentOps) => Promise<T>): Promise<T>;
   inClaimTransaction<T>(run: (ops: ClaimOps) => Promise<T>): Promise<T>;
+  inClaimDecisionTransaction<T>(run: (ops: ClaimDecisionOps) => Promise<T>): Promise<T>;
   // Đọc KHÔNG khóa, NGOÀI giao dịch, áp agentReadWhere trong truy vấn. null: không tồn tại hoặc ngoài phạm vi đọc.
   findReadableFacts(ticketId: string, agentId: string): Promise<AccessFacts | null>;
   // Phạm vi quyền được áp ngay trong truy vấn DB. Ngoài phạm vi trả null, giống ticket không tồn tại.
@@ -209,6 +273,9 @@ export interface TicketRepository {
   // Claim của chính Agent, áp ngay trong truy vấn. KHÔNG nối với ticket và không kiểm quyền đọc ticket:
   // Agent vẫn xem được quyết định của claim cũ. Thứ tự cố định requestedAt giảm dần, id giảm dần.
   findClaimPage(agentId: string, query: ClaimListQuery): Promise<ClaimPage>;
+  // Admin đọc mọi claim của một ticket, mọi trạng thái. Kiểm ticket, count và findMany cùng một giao dịch chỉ đọc.
+  // null: ticket không tồn tại. Thứ tự cố định requestedAt giảm dần, id giảm dần. Trang vượt cuối: items rỗng, total giữ nguyên.
+  findTicketClaimPage(ticketId: string, query: TicketClaimListQuery): Promise<ClaimPage | null>;
 }
 
 const claimSelect = {
@@ -229,6 +296,21 @@ function claimWhere(agentId: string, query: ClaimListQuery): Prisma.TicketClaimR
     ...(query.ticketId !== undefined && { ticketId: BigInt(query.ticketId) }),
   };
 }
+
+type ClaimRow = Prisma.TicketClaimRequestGetPayload<{ select: typeof claimSelect }>;
+
+// Một nơi duy nhất ánh xạ dòng claim sang ClaimRecord, dùng chung cho danh sách của Agent và của Admin.
+const toClaimRecord = (row: ClaimRow): ClaimRecord => ({
+  id: String(row.id),
+  ticketId: String(row.ticketId),
+  agentId: String(row.agentId),
+  status: row.status,
+  requestedAt: row.requestedAt,
+  reviewedAt: row.reviewedAt,
+  decisionReason: row.decisionReason,
+});
+
+const claimOrderBy = [{ requestedAt: "desc" }, { id: "desc" }] satisfies Prisma.TicketClaimRequestOrderByWithRelationInput[];
 
 const summarySelect = {
   id: true,
@@ -592,87 +674,124 @@ async function lockUserRow(tx: Prisma.TransactionClient, userId: string): Promis
   return row ? { role: row.role, status: row.status } : null;
 }
 
+// Các thao tác ghi dùng chung cho phân công trực tiếp và duyệt claim. Chỉ di chuyển từ createAssignmentOps, không đổi nội dung.
+async function assignIfUnassignedRow(
+  tx: Prisma.TransactionClient,
+  input: { ticketId: string; agentId: string; assignedAt: Date },
+): Promise<boolean> {
+  const { count } = await tx.ticket.updateMany({
+    where: {
+      id: BigInt(input.ticketId),
+      intakeStatus: "ACCEPTED",
+      processingStatus: "OPEN",
+      assignedAgentId: null,
+    },
+    data: { assignedAgentId: BigInt(input.agentId), updatedAt: input.assignedAt },
+  });
+  return count === 1;
+}
+
+async function findPendingClaimIdRows(tx: Prisma.TransactionClient, ticketId: string): Promise<string[]> {
+  const rows = await tx.ticketClaimRequest.findMany({
+    where: { ticketId: BigInt(ticketId), status: "PENDING" },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+  return rows.map((row) => String(row.id));
+}
+
+async function cancelClaimRows(
+  tx: Prisma.TransactionClient,
+  input: { claimIds: string[]; adminId: string; at: Date; reason: string },
+): Promise<number> {
+  const { count } = await tx.ticketClaimRequest.updateMany({
+    where: { id: { in: input.claimIds.map((id) => BigInt(id)) }, status: "PENDING" },
+    data: {
+      status: "CANCELLED",
+      reviewedByUserId: BigInt(input.adminId),
+      reviewedAt: input.at,
+      decisionReason: input.reason,
+      updatedAt: input.at,
+    },
+  });
+  return count;
+}
+
+interface AssignmentRows {
+  ticketId: string;
+  agentId: string;
+  adminId: string;
+  changedAt: Date;
+  source: "ADMIN_DIRECT_ASSIGNMENT" | "CLAIM_APPROVAL";
+  // Chỉ điền khi phân công phát sinh từ duyệt claim (docs/04 mục 4.6).
+  claimRequestId: string | null;
+  reason: string | null;
+  events: AssignmentEventInput[];
+  notification: { title: string; body: string };
+}
+
+// Lịch sử phân công, các sự kiện STAFF_ONLY theo thứ tự và đúng một thông báo TICKET_ASSIGNED cho Agent được giao.
+async function writeAssignmentRows(tx: Prisma.TransactionClient, input: AssignmentRows): Promise<void> {
+  const ticketId = BigInt(input.ticketId);
+  const adminId = BigInt(input.adminId);
+  const agentId = BigInt(input.agentId);
+
+  await tx.ticketAssignmentHistory.create({
+    data: {
+      ticketId,
+      newAgentId: agentId,
+      changedByUserId: adminId,
+      ...(input.claimRequestId !== null && { claimRequestId: BigInt(input.claimRequestId) }),
+      source: input.source,
+      reason: input.reason,
+      changedAt: input.changedAt,
+    },
+  });
+  for (const event of input.events) {
+    await tx.ticketEvent.create({
+      data: {
+        ticketId,
+        actorUserId: adminId,
+        eventType: event.eventType,
+        visibility: "STAFF_ONLY",
+        beforeData: event.beforeData,
+        afterData: event.afterData,
+        metadata: event.metadata,
+        createdAt: input.changedAt,
+      },
+    });
+  }
+  await tx.userNotification.create({
+    data: {
+      recipientUserId: agentId,
+      ticketId,
+      eventType: "TICKET_ASSIGNED",
+      title: input.notification.title,
+      body: input.notification.body,
+      createdAt: input.changedAt,
+    },
+  });
+}
+
 function createAssignmentOps(tx: Prisma.TransactionClient): AssignmentOps {
   return {
     lockTicketForAssignment: (ticketId) => lockTicketRow(tx, ticketId),
     lockAgentForAssignment: (agentId) => lockUserRow(tx, agentId),
-
-    async assignIfUnassigned(input) {
-      const { count } = await tx.ticket.updateMany({
-        where: {
-          id: BigInt(input.ticketId),
-          intakeStatus: "ACCEPTED",
-          processingStatus: "OPEN",
-          assignedAgentId: null,
-        },
-        data: { assignedAgentId: BigInt(input.agentId), updatedAt: input.assignedAt },
-      });
-      return count === 1;
-    },
-
-    async findPendingClaimIds(ticketId) {
-      const rows = await tx.ticketClaimRequest.findMany({
-        where: { ticketId: BigInt(ticketId), status: "PENDING" },
-        orderBy: { id: "asc" },
-        select: { id: true },
-      });
-      return rows.map((row) => String(row.id));
-    },
-
-    async cancelClaims(input) {
-      const { count } = await tx.ticketClaimRequest.updateMany({
-        where: { id: { in: input.claimIds.map((id) => BigInt(id)) }, status: "PENDING" },
-        data: {
-          status: "CANCELLED",
-          reviewedByUserId: BigInt(input.adminId),
-          reviewedAt: input.at,
-          decisionReason: input.reason,
-          updatedAt: input.at,
-        },
-      });
-      return count;
-    },
-
-    async recordAssignment(input) {
-      const ticketId = BigInt(input.ticketId);
-      const adminId = BigInt(input.adminId);
-      const agentId = BigInt(input.agentId);
-
-      await tx.ticketAssignmentHistory.create({
-        data: {
-          ticketId,
-          newAgentId: agentId,
-          changedByUserId: adminId,
-          source: "ADMIN_DIRECT_ASSIGNMENT",
-          reason: input.reason,
-          changedAt: input.assignedAt,
-        },
-      });
-      for (const event of input.events) {
-        await tx.ticketEvent.create({
-          data: {
-            ticketId,
-            actorUserId: adminId,
-            eventType: event.eventType,
-            visibility: "STAFF_ONLY",
-            beforeData: event.beforeData,
-            afterData: event.afterData,
-            metadata: event.metadata,
-            createdAt: input.assignedAt,
-          },
-        });
-      }
-      await tx.userNotification.create({
-        data: {
-          recipientUserId: agentId,
-          ticketId,
-          eventType: "TICKET_ASSIGNED",
-          title: input.notification.title,
-          body: input.notification.body,
-          createdAt: input.assignedAt,
-        },
-      });
-    },
+    assignIfUnassigned: (input) => assignIfUnassignedRow(tx, input),
+    findPendingClaimIds: (ticketId) => findPendingClaimIdRows(tx, ticketId),
+    cancelClaims: (input) => cancelClaimRows(tx, input),
+    recordAssignment: (input) =>
+      writeAssignmentRows(tx, {
+        ticketId: input.ticketId,
+        agentId: input.agentId,
+        adminId: input.adminId,
+        changedAt: input.assignedAt,
+        source: "ADMIN_DIRECT_ASSIGNMENT",
+        claimRequestId: null,
+        reason: input.reason,
+        events: input.events,
+        notification: input.notification,
+      }),
   };
 }
 
@@ -753,6 +872,101 @@ function createClaimOps(tx: Prisma.TransactionClient): ClaimOps {
   };
 }
 
+function createClaimDecisionOps(tx: Prisma.TransactionClient): ClaimDecisionOps {
+  return {
+    // Cùng truy vấn khóa với phân công và claim: mọi luồng khóa ticket trước, nên không đảo thứ tự khóa.
+    lockTicketForClaimDecision: (ticketId) => lockTicketRow(tx, ticketId),
+
+    async lockClaim(ticketId, claimId) {
+      // ID bind tham số. ticket_id nằm trong điều kiện nên claim của ticket khác không bao giờ được khóa hay đọc.
+      const rows = await tx.$queryRaw<{ agentId: string; status: ClaimStatus }[]>`
+        SELECT CAST(agent_id AS CHAR) AS agentId, CAST(status AS CHAR) AS status
+        FROM ticket_claim_requests
+        WHERE id = ${BigInt(claimId)} AND ticket_id = ${BigInt(ticketId)} FOR UPDATE`;
+      const row = rows[0];
+      return row ? { agentId: row.agentId, status: row.status } : null;
+    },
+
+    async rejectClaimIfPending(input) {
+      const id = BigInt(input.claimId);
+      const { count } = await tx.ticketClaimRequest.updateMany({
+        where: { id, ticketId: BigInt(input.ticketId), status: "PENDING" },
+        data: {
+          status: "REJECTED",
+          reviewedByUserId: BigInt(input.adminId),
+          reviewedAt: input.decidedAt,
+          decisionReason: input.decisionReason,
+          updatedAt: input.decidedAt,
+        },
+      });
+      if (count !== 1) return null;
+      const row = await tx.ticketClaimRequest.findUniqueOrThrow({ where: { id }, select: claimSelect });
+      return toClaimRecord(row);
+    },
+
+    lockAgentForClaimDecision: (agentId) => lockUserRow(tx, agentId),
+    assignIfUnassigned: (input) => assignIfUnassignedRow(tx, input),
+    findPendingClaimIds: (ticketId) => findPendingClaimIdRows(tx, ticketId),
+    cancelClaims: (input) => cancelClaimRows(tx, input),
+
+    async approveClaimIfPending(input) {
+      const id = BigInt(input.claimId);
+      const { count } = await tx.ticketClaimRequest.updateMany({
+        where: { id, ticketId: BigInt(input.ticketId), status: "PENDING" },
+        data: {
+          status: "APPROVED",
+          reviewedByUserId: BigInt(input.adminId),
+          reviewedAt: input.approvedAt,
+          decisionReason: null,
+          updatedAt: input.approvedAt,
+        },
+      });
+      if (count !== 1) return null;
+      const row = await tx.ticketClaimRequest.findUniqueOrThrow({ where: { id }, select: claimSelect });
+      return toClaimRecord(row);
+    },
+
+    recordClaimApproval: (input) =>
+      writeAssignmentRows(tx, {
+        ticketId: input.ticketId,
+        agentId: input.agentId,
+        adminId: input.adminId,
+        changedAt: input.approvedAt,
+        source: "CLAIM_APPROVAL",
+        claimRequestId: input.claimId,
+        reason: null,
+        events: input.events,
+        notification: input.notification,
+      }),
+
+    async recordClaimRejected(input) {
+      await tx.ticketEvent.create({
+        data: {
+          ticketId: BigInt(input.ticketId),
+          actorUserId: BigInt(input.adminId),
+          eventType: "CLAIM_REJECTED",
+          visibility: "STAFF_ONLY",
+          beforeData: { claimStatus: "PENDING" },
+          afterData: { claimStatus: "REJECTED" },
+          // Không đưa decisionReason vào sự kiện: lý do chỉ nằm ở claim.
+          metadata: { claimRequestId: input.claimId, agentId: input.agentId },
+          createdAt: input.decidedAt,
+        },
+      });
+      await tx.userNotification.create({
+        data: {
+          recipientUserId: BigInt(input.agentId),
+          ticketId: BigInt(input.ticketId),
+          eventType: "CLAIM_REJECTED",
+          title: input.notification.title,
+          body: input.notification.body,
+          createdAt: input.decidedAt,
+        },
+      });
+    },
+  };
+}
+
 export function createTicketRepository(
   prisma: Pick<PrismaClient, "$transaction" | "ticket" | "ticketClaimRequest">,
 ): TicketRepository {
@@ -760,6 +974,7 @@ export function createTicketRepository(
     inTransaction: (run) => prisma.$transaction((tx) => run(createOps(tx))),
     inAssignmentTransaction: (run) => prisma.$transaction((tx) => run(createAssignmentOps(tx))),
     inClaimTransaction: (run) => prisma.$transaction((tx) => run(createClaimOps(tx))),
+    inClaimDecisionTransaction: (run) => prisma.$transaction((tx) => run(createClaimDecisionOps(tx))),
 
     async findReadableFacts(ticketId, agentId) {
       const row = await prisma.ticket.findFirst({
@@ -804,7 +1019,7 @@ export function createTicketRepository(
           prisma.ticketClaimRequest.count({ where }),
           prisma.ticketClaimRequest.findMany({
             where,
-            orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
+            orderBy: claimOrderBy,
             skip: (query.page - 1) * query.pageSize,
             take: query.pageSize,
             select: claimSelect,
@@ -812,18 +1027,29 @@ export function createTicketRepository(
         ],
         { isolationLevel: "RepeatableRead" },
       );
-      return {
-        total,
-        items: rows.map((row) => ({
-          id: String(row.id),
-          ticketId: String(row.ticketId),
-          agentId: String(row.agentId),
-          status: row.status,
-          requestedAt: row.requestedAt,
-          reviewedAt: row.reviewedAt,
-          decisionReason: row.decisionReason,
-        })),
-      };
+      return { total, items: rows.map(toClaimRecord) };
+    },
+
+    async findTicketClaimPage(ticketId, query) {
+      const id = BigInt(ticketId);
+      // Cùng một điều kiện ticketId cho count và findMany. RepeatableRead: ticket, total và trang đọc cùng một snapshot.
+      const where = { ticketId: id } satisfies Prisma.TicketClaimRequestWhereInput;
+      const [ticketCount, total, rows] = await prisma.$transaction(
+        [
+          prisma.ticket.count({ where: { id } }),
+          prisma.ticketClaimRequest.count({ where }),
+          prisma.ticketClaimRequest.findMany({
+            where,
+            orderBy: claimOrderBy,
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            select: claimSelect,
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
+      if (ticketCount === 0) return null;
+      return { total, items: rows.map(toClaimRecord) };
     },
   };
 }

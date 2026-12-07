@@ -16,12 +16,18 @@ export const unusedTicketRepository: TicketRepository = {
   inClaimTransaction: async () => {
     throw new Error("Test này không được tạo claim.");
   },
+  inClaimDecisionTransaction: async () => {
+    throw new Error("Test này không được quyết định claim.");
+  },
   findReadableFacts: async () => {
     throw new Error("Test này không được đọc phạm vi claim.");
   },
   findDetail: async () => null,
   findClaimPage: async () => {
     throw new Error("Test này không được đọc danh sách claim.");
+  },
+  findTicketClaimPage: async () => {
+    throw new Error("Test này không được đọc claim của ticket.");
   },
   findPage: async () => {
     throw new Error("Test này không được liệt kê ticket.");

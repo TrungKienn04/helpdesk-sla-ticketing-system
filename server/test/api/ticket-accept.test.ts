@@ -173,6 +173,12 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Accept không được đọc claim.");
   },
+  async inClaimDecisionTransaction() {
+    throw new Error("Accept không được quyết định claim.");
+  },
+  async findTicketClaimPage() {
+    throw new Error("Accept không được đọc claim của ticket.");
+  },
   async findPage() {
     calls.push("findPage");
     return { items: [], total: 0 };

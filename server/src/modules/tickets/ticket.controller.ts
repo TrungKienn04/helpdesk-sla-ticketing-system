@@ -8,7 +8,7 @@ import {
   toTicketDetail,
   toTicketSummary,
 } from "./ticket.mapper.js";
-import type { ClaimListQuery, ClaimRecord, TicketListQuery } from "./ticket.repository.js";
+import type { ClaimListQuery, ClaimRecord, TicketClaimListQuery, TicketListQuery } from "./ticket.repository.js";
 import type { AcceptTicketInput, AssignTicketInput, CreateTicketInput, TicketService } from "./ticket.service.js";
 
 // docs/05 mục 1: Claim. Chọn trường theo danh sách cho phép, dùng chung cho 201 (tạo) và 200 (danh sách).
@@ -101,5 +101,39 @@ export function createTicketController(service: TicketService) {
     res.status(200).json({ data: items.map(toClaim), pagination: { page: query.page, pageSize: query.pageSize, total } });
   };
 
-  return { create, get, list, reject, accept, assign, requestClaim, listMyClaims };
+  const listTicketClaims: RequestHandler = async (_req, res) => {
+    const auth = getAuth(res);
+    const { ticketId } = res.locals.params as { ticketId: string };
+    const query = res.locals.query as TicketClaimListQuery;
+    const { items, total } = await service.listTicketClaims(auth, ticketId, query);
+    res.status(200).json({ data: items.map(toClaim), pagination: { page: query.page, pageSize: query.pageSize, total } });
+  };
+
+  const rejectClaim: RequestHandler = async (req, res) => {
+    const auth = getAuth(res);
+    const { ticketId, claimId } = res.locals.params as { ticketId: string; claimId: string };
+    // Body đã qua validateBody: strict, lý do đã trim và có từ 1 đến 4000 code point.
+    const { decisionReason } = req.body as { decisionReason: string };
+    const claim = await service.rejectClaim(auth, ticketId, claimId, decisionReason);
+    res.status(200).json({ data: toClaim(claim) });
+  };
+
+  const approveClaim: RequestHandler = async (_req, res) => {
+    const auth = getAuth(res);
+    const { ticketId, claimId } = res.locals.params as { ticketId: string; claimId: string };
+    // Body đã qua validateBody: không có hoặc {}. Agent được giao luôn là Agent đã gửi claim, không lấy từ request.
+    const { claim, assignment } = await service.approveClaim(auth, ticketId, claimId);
+    res.status(200).json({
+      data: {
+        claim: toClaim(claim),
+        assignment: {
+          ticketId: assignment.ticketId,
+          assignedAgentId: assignment.assignedAgentId,
+          assignedAt: assignment.assignedAt.toISOString(),
+        },
+      },
+    });
+  };
+
+  return { create, get, list, reject, accept, assign, requestClaim, listMyClaims, listTicketClaims, rejectClaim, approveClaim };
 }

@@ -13,6 +13,7 @@ import {
   CLAIM_STATUSES,
   type ClaimListQuery,
   TICKET_SORTS,
+  type TicketClaimListQuery,
   type TicketListQuery,
   type TicketRepository,
 } from "./ticket.repository.js";
@@ -60,6 +61,19 @@ const claimRequestBody = z.strictObject({});
 
 const ticketParams = z.strictObject({
   ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
+});
+
+const claimParams = z.strictObject({
+  ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
+  claimId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
+});
+
+// docs/05 #13. Body trống: không gửi hoặc {}. Trường lạ trả 422 theo quy ước của validateBody.
+const approveClaimBody = z.strictObject({});
+
+// docs/05 #14. Lý do bắt buộc, trim trước khi kiểm, 1 đến 4000 code point. Thiếu hoặc rỗng trả 422.
+const rejectClaimBody = z.strictObject({
+  decisionReason: boundedText(4000),
 });
 
 const INTAKE_STATUSES = ["PENDING_REVIEW", "ACCEPTED", "REJECTED"] as const satisfies readonly IntakeStatus[];
@@ -171,6 +185,17 @@ const myClaimsQuery = z
     }),
   );
 
+// docs/05 #12. Chỉ phân trang: không có `status`, `ticketId` hay `sort` (thứ tự cố định). strictObject từ chối tham số lạ.
+const ticketClaimsQuery = z
+  .strictObject({ page: queryNumber.optional(), pageSize: queryNumber.optional() })
+  .superRefine(checkPaging)
+  .transform(
+    (value): TicketClaimListQuery => ({
+      page: value.page ?? 1,
+      pageSize: value.pageSize ?? DEFAULT_PAGE_SIZE,
+    }),
+  );
+
 export interface TicketRouterDeps {
   config: AuthConfig;
   findAccount: FindAccount;
@@ -228,6 +253,33 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
     validateParams(ticketParams),
     validateBody(claimRequestBody),
     controller.requestClaim,
+  );
+  // docs/05 #12. Thứ tự: xác thực → vai trò → params → query → service. Customer và Agent nhận 403 trước validation.
+  router.get(
+    "/:ticketId/claim-requests",
+    authenticate,
+    requireRole("ADMIN"),
+    validateParams(ticketParams),
+    validateQuery(ticketClaimsQuery),
+    controller.listTicketClaims,
+  );
+  // docs/05 #13. Thứ tự: xác thực → vai trò → params → body → service. Claim thuộc đúng ticket được kiểm trong giao dịch.
+  router.post(
+    "/:ticketId/claim-requests/:claimId/approve",
+    authenticate,
+    requireRole("ADMIN"),
+    validateParams(claimParams),
+    validateBody(approveClaimBody),
+    controller.approveClaim,
+  );
+  // docs/05 #14. Thứ tự: xác thực → vai trò → params → body → service. Claim thuộc đúng ticket được kiểm trong giao dịch.
+  router.post(
+    "/:ticketId/claim-requests/:claimId/reject",
+    authenticate,
+    requireRole("ADMIN"),
+    validateParams(claimParams),
+    validateBody(rejectClaimBody),
+    controller.rejectClaim,
   );
   return router;
 }
