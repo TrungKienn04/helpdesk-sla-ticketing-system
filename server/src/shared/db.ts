@@ -4,13 +4,21 @@ import { PrismaClient } from "../generated/prisma/client.js";
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "localhost"]);
 
+// Host nội bộ của Railway: ít nhất một nhãn DNS hợp lệ trước `railway.internal`, không dấu chấm cuối.
+// Không phân biệt hoa thường vì URL không chuẩn hóa host của scheme mysql://.
+const RAILWAY_INTERNAL_HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+railway\.internal$/i;
+
+function allowsPublicKeyRetrieval(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host) || RAILWAY_INTERNAL_HOST.test(host);
+}
+
 // Thông báo của lỗi này không chứa URL hay mật khẩu nên in ra được.
 export class DbConfigError extends Error {
   override name = "DbConfigError";
 }
 
 export interface DbClientOptions {
-  // Mặc định tắt. Chỉ được bật khi host là loopback.
+  // Mặc định tắt. Chỉ được bật khi host là loopback hoặc *.railway.internal.
   allowPublicKeyRetrieval?: boolean;
 }
 
@@ -46,8 +54,8 @@ export function createPrismaClient(databaseUrl: string, options: DbClientOptions
   }
 
   const allowPublicKeyRetrieval = options.allowPublicKeyRetrieval === true;
-  if (allowPublicKeyRetrieval && !LOOPBACK_HOSTS.has(connection.host)) {
-    throw new DbConfigError("Chỉ được bật allowPublicKeyRetrieval với host loopback.");
+  if (allowPublicKeyRetrieval && !allowsPublicKeyRetrieval(connection.host)) {
+    throw new DbConfigError("Chỉ được bật allowPublicKeyRetrieval với host loopback hoặc *.railway.internal.");
   }
 
   const adapter = new PrismaMariaDb({ ...connection, allowPublicKeyRetrieval });

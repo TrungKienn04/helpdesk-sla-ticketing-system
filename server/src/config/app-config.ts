@@ -4,7 +4,7 @@ import { ConfigError, loadEnv } from "./env.js";
 export interface AppConfig {
   port: number;
   databaseUrl: string;
-  // Chỉ dùng cho MySQL local qua loopback. db.ts từ chối bật cho host khác.
+  // Chỉ dùng cho MySQL qua loopback hoặc host nội bộ *.railway.internal. db.ts từ chối bật cho host khác.
   allowPublicKeyRetrieval: boolean;
   auth: AuthConfig;
 }
