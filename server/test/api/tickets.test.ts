@@ -110,6 +110,12 @@ const repository: TicketRepository = {
   async inAssignmentTransaction() {
     throw new Error("Tạo và đọc ticket không được mở giao dịch phân công.");
   },
+  async inClaimTransaction() {
+    throw new Error("Tạo và đọc ticket không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    throw new Error("Tạo và đọc ticket không được đọc phạm vi claim.");
+  },
   async findDetail(ticketId, scope) {
     calls.push("findDetail");
     detailScopes.push(scope);

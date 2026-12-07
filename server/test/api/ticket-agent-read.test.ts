@@ -150,6 +150,14 @@ const repository: TicketRepository = {
     writeCalls.push("inAssignmentTransaction");
     throw new Error("Đọc ticket không được mở giao dịch phân công.");
   },
+  async inClaimTransaction() {
+    writeCalls.push("inClaimTransaction");
+    throw new Error("Đọc ticket không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    writeCalls.push("findReadableFacts");
+    throw new Error("Đọc ticket không được đọc phạm vi claim.");
+  },
   async findDetail(ticketId, scope) {
     detailCalls.push({ ticketId, scope });
     const record = dataset.find((item) => item.id === ticketId);

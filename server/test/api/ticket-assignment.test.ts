@@ -110,6 +110,12 @@ const repository: TicketRepository = {
     throw new Error("Phân công không được dùng giao dịch của các thao tác khác.");
   },
   inAssignmentTransaction: (run) => run(ops),
+  async inClaimTransaction() {
+    throw new Error("Phân công không được mở giao dịch claim.");
+  },
+  async findReadableFacts() {
+    throw new Error("Phân công không được đọc phạm vi claim.");
+  },
   async findDetail() {
     throw new Error("Phân công không được đọc chi tiết ticket.");
   },

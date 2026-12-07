@@ -50,6 +50,8 @@ const assignTicketBody = z.strictObject({
   reason: boundedText(4000).optional(),
 });
 
+const claimRequestBody = z.strictObject({});
+
 const ticketParams = z.strictObject({
   ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
 });
@@ -190,6 +192,15 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
     validateParams(ticketParams),
     validateBody(assignTicketBody),
     controller.assign,
+  );
+  // docs/05 #10. Body trống: không gửi hoặc {}. Trường lạ trả 422 theo quy ước của validateBody.
+  router.post(
+    "/:ticketId/claim-requests",
+    authenticate,
+    requireRole("AGENT"),
+    validateParams(ticketParams),
+    validateBody(claimRequestBody),
+    controller.requestClaim,
   );
   return router;
 }

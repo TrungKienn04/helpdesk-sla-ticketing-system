@@ -73,5 +73,23 @@ export function createTicketController(service: TicketService) {
     });
   };
 
-  return { create, get, list, reject, accept, assign };
+  const requestClaim: RequestHandler = async (_req, res) => {
+    const auth = getAuth(res);
+    const { ticketId } = res.locals.params as { ticketId: string };
+    // Body đã qua validateBody: không có hoặc {}. Agent ID chỉ lấy từ danh tính đã xác thực.
+    const claim = await service.requestClaim(auth, ticketId);
+    res.status(201).json({
+      data: {
+        id: claim.id,
+        ticketId: claim.ticketId,
+        agentId: claim.agentId,
+        status: claim.status,
+        requestedAt: claim.requestedAt.toISOString(),
+        reviewedAt: claim.reviewedAt,
+        decisionReason: claim.decisionReason,
+      },
+    });
+  };
+
+  return { create, get, list, reject, accept, assign, requestClaim };
 }
