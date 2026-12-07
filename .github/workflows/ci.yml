@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/mvp-demo
 
 permissions:
   contents: read
@@ -142,3 +143,69 @@ jobs:
       - name: Remove disposable MySQL
         if: always()
         run: docker rm -f -v helpdesk-db-ci || true
+
+  client:
+    name: Client typecheck, test and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show checked-out revision
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          echo "event=${EVENT_NAME} ref=${GITHUB_REF} workflow_sha=${GITHUB_SHA}"
+          echo "pr_head_sha=${PR_HEAD_SHA:-n/a}"
+          echo "pr_base_sha=${PR_BASE_SHA:-n/a}"
+          echo "checkout_sha=$(git rev-parse HEAD)"
+          git cat-file -p HEAD | grep '^parent' || true
+
+      - name: Detect client manifest
+        id: detect
+        run: |
+          has_pkg=false
+          has_lock=false
+          [ -f client/package.json ] && has_pkg=true
+          [ -f client/package-lock.json ] && has_lock=true
+          if [ "${has_pkg}" = false ] && [ "${has_lock}" = false ]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::client/package.json và client/package-lock.json đều không có trên bản checkout này, bỏ qua các bước frontend."
+          elif [ "${has_pkg}" = true ] && [ "${has_lock}" = true ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::client/ không đầy đủ: package.json=${has_pkg}, package-lock.json=${has_lock}."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        if: steps.detect.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+
+      - name: Install dependencies
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Typecheck
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm run typecheck
+
+      - name: Test
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm test
+
+      - name: Build
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm run build
