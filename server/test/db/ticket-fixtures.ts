@@ -181,6 +181,14 @@ export async function cleanupFixtures(client: PrismaClient, registry: Registry):
       where: { OR: [{ ticketId: { in: ticketIds } }, { recipientUserId: { in: registry.users } }] },
     }),
   );
+  // Lịch sử phân công có FK tới claim nên xóa trước claim. Cả hai FK Restrict tới tickets và users, nên phải xóa
+  // trước hai bảng đó. Chỉ xóa dòng thuộc ticket của fixture.
+  await step("ticket_assignment_history", () =>
+    client.ticketAssignmentHistory.deleteMany({ where: { ticketId: { in: ticketIds } } }),
+  );
+  await step("ticket_claim_requests", () =>
+    client.ticketClaimRequest.deleteMany({ where: { ticketId: { in: ticketIds } } }),
+  );
   await step("ticket_sla_cycles", () => client.ticketSlaCycle.deleteMany({ where: { ticketId: { in: ticketIds } } }));
   await step("ticket_events", () => client.ticketEvent.deleteMany({ where: { ticketId: { in: ticketIds } } }));
   await step("ticket_intake_reviews", () => client.ticketIntakeReview.deleteMany({ where: { ticketId: { in: ticketIds } } }));
@@ -198,6 +206,27 @@ export async function cleanupFixtures(client: PrismaClient, registry: Registry):
     residual.ticketEvents = await client.ticketEvent.count({ where: { ticketId: { in: ticketIds } } });
     residual.userNotifications = await client.userNotification.count({
       where: { OR: [{ ticketId: { in: ticketIds } }, { recipientUserId: { in: registry.users } }] },
+    });
+    // Tính cả dòng tham chiếu tới user fixture trên ticket ngoài fixture: chúng chặn xóa user (FK Restrict) và
+    // không được tự xóa, nên phải hiện ra là còn sót.
+    residual.ticketAssignmentHistory = await client.ticketAssignmentHistory.count({
+      where: {
+        OR: [
+          { ticketId: { in: ticketIds } },
+          { newAgentId: { in: registry.users } },
+          { previousAgentId: { in: registry.users } },
+          { changedByUserId: { in: registry.users } },
+        ],
+      },
+    });
+    residual.ticketClaimRequests = await client.ticketClaimRequest.count({
+      where: {
+        OR: [
+          { ticketId: { in: ticketIds } },
+          { agentId: { in: registry.users } },
+          { reviewedByUserId: { in: registry.users } },
+        ],
+      },
     });
     residual.projects = await client.project.count({ where: { id: { in: registry.projects } } });
     residual.supportPolicies = await client.supportPolicy.count({ where: { id: { in: registry.supportPolicies } } });

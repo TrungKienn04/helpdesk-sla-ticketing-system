@@ -105,6 +105,9 @@ const repository: TicketRepository = {
     };
     return run(ops);
   },
+  async inAssignmentTransaction() {
+    throw new Error("Tạo và đọc ticket không được mở giao dịch phân công.");
+  },
   async findDetail(ticketId, requesterId) {
     calls.push("findDetail");
     const record = records.get(ticketId);

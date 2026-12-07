@@ -157,6 +157,9 @@ const repository: TicketRepository = {
     };
     return run(ops);
   },
+  async inAssignmentTransaction() {
+    throw new Error("Accept không được mở giao dịch phân công.");
+  },
   async findDetail() {
     calls.push("findDetail");
     return null;

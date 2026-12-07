@@ -49,7 +49,26 @@ export interface TicketService {
   // Chỉ Admin, chỉ từ PENDING_REVIEW (docs/04 mục 8.2). Thứ tự: khóa ticket (404/409) → policy → quyết định SLA
   // → lý do → hạn → ghi. Mọi lỗi 422 xảy ra trước lần ghi đầu tiên.
   acceptTicket(auth: AuthContext, ticketId: string, input: AcceptTicketInput): Promise<TicketRecord>;
+  // Chỉ Admin, phân công ban đầu (docs/04 mục 8.6). Thứ tự: khóa ticket (404) → đã có assignee (409 ALREADY_ASSIGNED)
+  // → ACCEPTED/OPEN (409 STATE_CONFLICT) → khóa Agent (422 INVALID_AGENT) → ghi. Mọi lỗi kiểm tra xảy ra trước lần ghi đầu.
+  assignTicket(auth: AuthContext, ticketId: string, input: AssignTicketInput): Promise<Assignment>;
 }
+
+export interface AssignTicketInput {
+  agentId: string;
+  // Đã trim và có từ 1 đến 4000 code point khi có mặt.
+  reason?: string;
+}
+
+// docs/05 mục 10: Assignment.
+export interface Assignment {
+  ticketId: string;
+  assignedAgentId: string;
+  assignedAt: Date;
+}
+
+// Lý do hệ thống cố định cho claim bị hủy. Không chứa dữ liệu do người dùng nhập.
+export const CLAIM_CANCELLED_BY_DIRECT_ASSIGNMENT_REASON = "Ticket đã được phân công trực tiếp.";
 
 export interface AcceptTicketInput {
   priority: Priority;
@@ -212,6 +231,79 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
         // Cập nhật có điều kiện không khớp dòng nào dù đã giữ khóa: trạng thái đã đổi, coi là xung đột.
         if (!record) throw new AppError(409, "STATE_CONFLICT", "Ticket đã được xét duyệt.");
         return record;
+      });
+    },
+
+    async assignTicket(auth, ticketId, input) {
+      if (auth.role !== "ADMIN") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      const { agentId } = input;
+
+      return repository.inAssignmentTransaction(async (ops) => {
+        // 1. Khóa ticket trước mọi truy cập khác.
+        const locked = await ops.lockTicketForAssignment(ticketId);
+        if (!locked) throw notFound();
+        // Đã có assignee luôn trả ALREADY_ASSIGNED, kể cả khi ticket đã sang trạng thái xử lý khác.
+        if (locked.assignedAgentId !== null) {
+          throw new AppError(409, "ALREADY_ASSIGNED", "Ticket đã có người phụ trách.");
+        }
+        if (locked.intakeStatus !== "ACCEPTED" || locked.processingStatus !== "OPEN") {
+          throw new AppError(409, "STATE_CONFLICT", "Ticket không ở trạng thái có thể phân công.");
+        }
+
+        // 2. Khóa chia sẻ dòng user. Không tồn tại, sai role và INACTIVE dùng chung một lỗi.
+        const agent = await ops.lockAgentForAssignment(agentId);
+        if (!agent || agent.role !== "AGENT" || agent.status !== "ACTIVE") {
+          throw new AppError(422, "INVALID_AGENT", "Agent được chọn không hợp lệ.", [
+            { field: "agentId", message: "Agent không hợp lệ." },
+          ]);
+        }
+
+        // 3. assignedAt lấy đúng một lần, sau khi giữ khóa và qua mọi kiểm tra. Dùng cho mọi lần ghi bên dưới.
+        const assignedAt = now();
+        const assigned = await ops.assignIfUnassigned({ ticketId, agentId, assignedAt });
+        // Không khớp dòng nào dù đã giữ khóa: điều kiện đã đổi, coi là xung đột.
+        if (!assigned) throw new AppError(409, "STATE_CONFLICT", "Ticket không ở trạng thái có thể phân công.");
+
+        // 4. Hủy mọi claim PENDING. Số dòng cập nhật phải khớp danh sách đã đọc (ticket đang bị khóa nên không đổi).
+        const claimIds = await ops.findPendingClaimIds(ticketId);
+        if (claimIds.length > 0) {
+          const cancelled = await ops.cancelClaims({
+            claimIds,
+            adminId: auth.userId,
+            at: assignedAt,
+            reason: CLAIM_CANCELLED_BY_DIRECT_ASSIGNMENT_REASON,
+          });
+          if (cancelled !== claimIds.length) throw new Error("Số claim bị hủy không khớp danh sách claim đang chờ.");
+        }
+
+        // 5. Lịch sử, sự kiện và thông báo. `reason` của Admin chỉ nằm ở lịch sử.
+        await ops.recordAssignment({
+          ticketId,
+          agentId,
+          adminId: auth.userId,
+          assignedAt,
+          reason: input.reason ?? null,
+          events: [
+            {
+              eventType: "TICKET_ASSIGNED",
+              beforeData: { assignedAgentId: null },
+              afterData: { assignedAgentId: agentId },
+              metadata: { source: "ADMIN_DIRECT_ASSIGNMENT", cancelledClaimCount: claimIds.length },
+            },
+            ...claimIds.map((claimId) => ({
+              eventType: "CLAIM_CANCELLED" as const,
+              beforeData: { claimStatus: "PENDING" },
+              afterData: { claimStatus: "CANCELLED" },
+              metadata: { claimRequestId: claimId },
+            })),
+          ],
+          // Không chép tiêu đề, mô tả ticket hay lý do của Admin (docs/04 mục 4.11).
+          notification: {
+            title: "Bạn được phân công một ticket",
+            body: `Ticket #${ticketId} đã được phân công cho bạn.`,
+          },
+        });
+        return { ticketId, assignedAgentId: agentId, assignedAt };
       });
     },
   };

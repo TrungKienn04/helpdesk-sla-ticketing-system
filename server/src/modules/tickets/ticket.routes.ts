@@ -43,6 +43,12 @@ const acceptTicketBody = z.strictObject({
   adjustmentReason: boundedText(4000).optional(),
 });
 
+// docs/05 #15. Lý do tối đa 4.000 ký tự, chỉ lưu ở lịch sử phân công.
+const assignTicketBody = z.strictObject({
+  agentId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
+  reason: boundedText(4000).optional(),
+});
+
 const ticketParams = z.strictObject({
   ticketId: z.string().refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." }),
 });
@@ -149,6 +155,14 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
     validateParams(ticketParams),
     validateBody(acceptTicketBody),
     controller.accept,
+  );
+  router.post(
+    "/:ticketId/assignment",
+    authenticate,
+    requireRole("ADMIN"),
+    validateParams(ticketParams),
+    validateBody(assignTicketBody),
+    controller.assign,
   );
   return router;
 }

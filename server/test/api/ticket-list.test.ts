@@ -49,6 +49,10 @@ const repository: TicketRepository = {
     otherCalls.push("inTransaction");
     throw new Error("Danh sách không được mở giao dịch ghi.");
   },
+  async inAssignmentTransaction() {
+    otherCalls.push("inAssignmentTransaction");
+    throw new Error("Danh sách không được mở giao dịch phân công.");
+  },
   async findDetail() {
     otherCalls.push("findDetail");
     return null;

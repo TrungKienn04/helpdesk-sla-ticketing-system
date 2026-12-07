@@ -10,6 +10,9 @@ export const unusedTicketRepository: TicketRepository = {
   inTransaction: async () => {
     throw new Error("Test này không được ghi ticket.");
   },
+  inAssignmentTransaction: async () => {
+    throw new Error("Test này không được phân công ticket.");
+  },
   findDetail: async () => null,
   findPage: async () => {
     throw new Error("Test này không được liệt kê ticket.");
