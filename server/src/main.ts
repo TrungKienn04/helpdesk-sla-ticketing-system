@@ -6,7 +6,8 @@ import { createSlaRepository } from "./modules/sla/sla.repository.js";
 import { createTicketRepository } from "./modules/tickets/ticket.repository.js";
 import { DbConfigError, createPrismaClient } from "./shared/db.js";
 
-const HOST = "127.0.0.1";
+// Mặc định chỉ nghe loopback. Môi trường deploy đặt HOST=0.0.0.0 để nhận kết nối từ proxy của nền tảng.
+const HOST = process.env.HOST || "127.0.0.1";
 
 function readConfig(): AppConfig | null {
   try {
