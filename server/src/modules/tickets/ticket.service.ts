@@ -10,7 +10,14 @@ import {
 import { type Priority, isAllowedTarget } from "../sla/sla-options.js";
 import { isClaimable, relationOf } from "./ticket-access.js";
 import type { TicketRecord } from "./ticket.mapper.js";
-import type { TicketDetailScope, TicketListQuery, TicketPage, TicketRepository } from "./ticket.repository.js";
+import type {
+  ClaimListQuery,
+  ClaimPage,
+  TicketDetailScope,
+  TicketListQuery,
+  TicketPage,
+  TicketRepository,
+} from "./ticket.repository.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -59,6 +66,9 @@ export interface TicketService {
   // phải là Agent ACTIVE (403) → claim PENDING của chính Agent (409 CLAIM_ALREADY_PENDING) → ghi claim và event.
   // Mọi lỗi kiểm tra xảy ra trước lần ghi đầu. Claim PENDING không đổi assignee và không cấp quyền xử lý.
   requestClaim(auth: AuthContext, ticketId: string): Promise<Claim>;
+  // Chỉ Agent, chỉ đọc claim của chính mình (docs/05 mục 11). Không tra ticket và không kiểm quyền đọc ticket:
+  // ticket không tồn tại hoặc chỉ có claim của người khác cho danh sách rỗng, không phải 404.
+  listMyClaims(auth: AuthContext, query: ClaimListQuery): Promise<ClaimPage>;
 }
 
 // docs/05 mục 10: Claim ở trạng thái vừa tạo. Chưa có quyết định nên reviewedAt và decisionReason luôn null.
@@ -170,6 +180,12 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
       }
       if (auth.role === "AGENT") return repository.findPage({ kind: "AGENT", agentId: auth.userId }, query);
       throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+    },
+
+    async listMyClaims(auth, query) {
+      // Route đã chặn vai trò. Kiểm lại để phạm vi đọc không phụ thuộc vào cấu hình route.
+      if (auth.role !== "AGENT") throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      return repository.findClaimPage(auth.userId, query);
     },
 
     async rejectTicket(auth, ticketId, rejectionReason) {

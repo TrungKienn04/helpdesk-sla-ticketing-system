@@ -127,6 +127,9 @@ const repository: TicketRepository = {
     // Dùng để lấy 404 chuẩn của detail ngoài phạm vi: bản giả luôn không tìm thấy.
     return null;
   },
+  async findClaimPage() {
+    throw new Error("Tạo claim không được liệt kê claim.");
+  },
   async findPage() {
     throw new Error("Claim không được liệt kê ticket.");
   },

@@ -166,6 +166,9 @@ const repository: TicketRepository = {
     if (scope.kind === "AGENT" && !ignoreScope && !visibleToAgent(record, scope.agentId)) return null;
     return record;
   },
+  async findClaimPage() {
+    throw new Error("Đọc ticket của Agent không được đọc danh sách claim.");
+  },
   async findPage(scope, query) {
     listCalls.push({ scope, query });
     let rows = dataset;

@@ -65,6 +65,9 @@ const repository: TicketRepository = {
     otherCalls.push("findDetail");
     return null;
   },
+  async findClaimPage() {
+    throw new Error("Danh sách ticket không được đọc danh sách claim.");
+  },
   async findPage(scope, query) {
     pageCalls.push({ scope, query });
     return nextPage;

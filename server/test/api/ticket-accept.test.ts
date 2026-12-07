@@ -170,6 +170,9 @@ const repository: TicketRepository = {
     calls.push("findDetail");
     return null;
   },
+  async findClaimPage() {
+    throw new Error("Accept không được đọc claim.");
+  },
   async findPage() {
     calls.push("findPage");
     return { items: [], total: 0 };

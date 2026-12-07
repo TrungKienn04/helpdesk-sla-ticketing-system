@@ -119,6 +119,9 @@ const repository: TicketRepository = {
   async findDetail() {
     throw new Error("Phân công không được đọc chi tiết ticket.");
   },
+  async findClaimPage() {
+    throw new Error("Phân công không được đọc danh sách claim.");
+  },
   async findPage() {
     throw new Error("Phân công không được liệt kê ticket.");
   },

@@ -31,6 +31,33 @@ export interface TicketPage {
   total: number;
 }
 
+export const CLAIM_STATUSES = ["PENDING", "APPROVED", "REJECTED", "CANCELLED"] as const;
+export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
+
+// Đã validate ở route. `status` và `ticketId` chỉ thu hẹp danh sách claim của chính Agent, không bao giờ mở rộng.
+export interface ClaimListQuery {
+  page: number;
+  pageSize: number;
+  status?: ClaimStatus;
+  ticketId?: string;
+}
+
+// docs/05 mục 1: đúng bảy trường của Claim. Không mang trường nội bộ hay dữ liệu ticket.
+export interface ClaimRecord {
+  id: string;
+  ticketId: string;
+  agentId: string;
+  status: ClaimStatus;
+  requestedAt: Date;
+  reviewedAt: Date | null;
+  decisionReason: string | null;
+}
+
+export interface ClaimPage {
+  items: ClaimRecord[];
+  total: number;
+}
+
 export interface ProjectForCustomer {
   id: string;
   code: string;
@@ -179,6 +206,28 @@ export interface TicketRepository {
   findDetail(ticketId: string, scope: TicketDetailScope): Promise<TicketRecord | null>;
   // Danh sách và tổng dùng chung một điều kiện lọc (quyền + bộ lọc) và cùng một snapshot.
   findPage(scope: TicketListScope, query: TicketListQuery): Promise<TicketPage>;
+  // Claim của chính Agent, áp ngay trong truy vấn. KHÔNG nối với ticket và không kiểm quyền đọc ticket:
+  // Agent vẫn xem được quyết định của claim cũ. Thứ tự cố định requestedAt giảm dần, id giảm dần.
+  findClaimPage(agentId: string, query: ClaimListQuery): Promise<ClaimPage>;
+}
+
+const claimSelect = {
+  id: true,
+  ticketId: true,
+  agentId: true,
+  status: true,
+  requestedAt: true,
+  reviewedAt: true,
+  decisionReason: true,
+} satisfies Prisma.TicketClaimRequestSelect;
+
+// Một nơi duy nhất dựng điều kiện cho cả findMany lẫn count. agentId luôn là điều kiện đầu tiên.
+function claimWhere(agentId: string, query: ClaimListQuery): Prisma.TicketClaimRequestWhereInput {
+  return {
+    agentId: BigInt(agentId),
+    ...(query.status && { status: query.status }),
+    ...(query.ticketId !== undefined && { ticketId: BigInt(query.ticketId) }),
+  };
 }
 
 const summarySelect = {
@@ -704,7 +753,9 @@ function createClaimOps(tx: Prisma.TransactionClient): ClaimOps {
   };
 }
 
-export function createTicketRepository(prisma: Pick<PrismaClient, "$transaction" | "ticket">): TicketRepository {
+export function createTicketRepository(
+  prisma: Pick<PrismaClient, "$transaction" | "ticket" | "ticketClaimRequest">,
+): TicketRepository {
   return {
     inTransaction: (run) => prisma.$transaction((tx) => run(createOps(tx))),
     inAssignmentTransaction: (run) => prisma.$transaction((tx) => run(createAssignmentOps(tx))),
@@ -742,6 +793,36 @@ export function createTicketRepository(prisma: Pick<PrismaClient, "$transaction"
       return {
         total,
         items: rows.map((row) => ({ ...row, id: String(row.id), assignedAgentId: idOrNull(row.assignedAgentId) })),
+      };
+    },
+
+    async findClaimPage(agentId, query) {
+      const where = claimWhere(agentId, query);
+      // RepeatableRead để count và findMany đọc cùng một snapshot.
+      const [total, rows] = await prisma.$transaction(
+        [
+          prisma.ticketClaimRequest.count({ where }),
+          prisma.ticketClaimRequest.findMany({
+            where,
+            orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            select: claimSelect,
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
+      return {
+        total,
+        items: rows.map((row) => ({
+          id: String(row.id),
+          ticketId: String(row.ticketId),
+          agentId: String(row.agentId),
+          status: row.status,
+          requestedAt: row.requestedAt,
+          reviewedAt: row.reviewedAt,
+          decisionReason: row.decisionReason,
+        })),
       };
     },
   };

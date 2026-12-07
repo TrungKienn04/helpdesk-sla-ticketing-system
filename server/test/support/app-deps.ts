@@ -20,6 +20,9 @@ export const unusedTicketRepository: TicketRepository = {
     throw new Error("Test này không được đọc phạm vi claim.");
   },
   findDetail: async () => null,
+  findClaimPage: async () => {
+    throw new Error("Test này không được đọc danh sách claim.");
+  },
   findPage: async () => {
     throw new Error("Test này không được liệt kê ticket.");
   },

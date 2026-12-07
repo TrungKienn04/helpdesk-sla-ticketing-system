@@ -9,7 +9,13 @@ import { PRIORITIES } from "../sla/sla-options.js";
 import { TICKET_RELATIONS, type TicketRelation } from "./ticket-access.js";
 import { createTicketController } from "./ticket.controller.js";
 import type { IntakeStatus, ProcessingStatus } from "./ticket.mapper.js";
-import { TICKET_SORTS, type TicketListQuery, type TicketRepository } from "./ticket.repository.js";
+import {
+  CLAIM_STATUSES,
+  type ClaimListQuery,
+  TICKET_SORTS,
+  type TicketListQuery,
+  type TicketRepository,
+} from "./ticket.repository.js";
 import { createTicketService } from "./ticket.service.js";
 
 // Giới hạn theo docs/05 mục 1. Trim trước, đếm theo code point cho khớp độ dài cột MySQL.
@@ -144,6 +150,27 @@ const validateAgentListQuery = validateQuery(agentListQuery);
 const validateListQuery: RequestHandler = (req, res, next) =>
   (getAuth(res).role === "AGENT" ? validateAgentListQuery : validateAdminListQuery)(req, res, next);
 
+// docs/05 mục 11. Không có `agentId` và `sort`: danh tính luôn lấy từ token, thứ tự cố định. strictObject từ chối tham số lạ.
+const myClaimsQuery = z
+  .strictObject({
+    page: queryNumber.optional(),
+    pageSize: queryNumber.optional(),
+    status: z.enum(CLAIM_STATUSES).optional(),
+    ticketId: z
+      .string()
+      .refine((value) => parseId(value) !== null, { error: "ID không hợp lệ." })
+      .optional(),
+  })
+  .superRefine(checkPaging)
+  .transform(
+    (value): ClaimListQuery => ({
+      page: value.page ?? 1,
+      pageSize: value.pageSize ?? DEFAULT_PAGE_SIZE,
+      ...(value.status && { status: value.status }),
+      ...(value.ticketId !== undefined && { ticketId: value.ticketId }),
+    }),
+  );
+
 export interface TicketRouterDeps {
   config: AuthConfig;
   findAccount: FindAccount;
@@ -202,5 +229,17 @@ export function createTicketRouter(deps: TicketRouterDeps): Router {
     validateBody(claimRequestBody),
     controller.requestClaim,
   );
+  return router;
+}
+
+// Mount tại /api/v1/me. Thứ tự: xác thực → vai trò → validation query → service. Customer và Admin nhận 403 trước khi kiểm query.
+export function createMeRouter(deps: TicketRouterDeps): Router {
+  const { config, findAccount, repository, now } = deps;
+  const controller = createTicketController(createTicketService({ repository, ...(now && { now }) }));
+  const authenticate = createAuthenticate({ config, findAccount, ...(now && { now }) });
+
+  const router = express.Router();
+  // docs/05 #11. Chỉ đọc claim của chính Agent, không mở rộng quyền đọc ticket.
+  router.get("/claim-requests", authenticate, requireRole("AGENT"), validateQuery(myClaimsQuery), controller.listMyClaims);
   return router;
 }

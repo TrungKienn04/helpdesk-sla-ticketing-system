@@ -124,6 +124,9 @@ const repository: TicketRepository = {
     return record && (scope.kind !== "REQUESTER" || record.requesterId === scope.requesterId) ? record : null;
   },
   // Danh sách được kiểm ở ticket-list.test.ts. Ở đây chỉ để thỏa kiểu và bắt lời gọi ngoài ý muốn.
+  async findClaimPage() {
+    throw new Error("Test ticket không được đọc danh sách claim.");
+  },
   async findPage() {
     calls.push("findPage");
     return { items: [], total: 0 };
