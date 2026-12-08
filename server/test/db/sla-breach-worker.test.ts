@@ -136,7 +136,7 @@ describe("SLA breach worker trên MySQL", () => {
     });
     const repo = createSlaBreachRepository(client!);
 
-    await expect(repo.markDueCycles(AT, 100)).resolves.toEqual({ scanned: 2, marked: 2, failed: 0 });
+    await expect(repo.markDueCycles(AT, 100)).resolves.toMatchObject({ scanned: 2, marked: 2, failed: 0 });
     for (const cycleId of [first.id, resolution.id]) {
       const cycle = await client!.ticketSlaCycle.findUniqueOrThrow({ where: { id: cycleId } });
       expect(cycle).toMatchObject({ status: "BREACHED", breachedAt: AT, completedAt: null });
@@ -145,7 +145,7 @@ describe("SLA breach worker trên MySQL", () => {
     expect(events).toHaveLength(2);
     expect(events.every((event) => event.visibility === "STAFF_ONLY" && event.actorUserId === null)).toBe(true);
 
-    await expect(repo.markDueCycles(AT, 100)).resolves.toEqual({ scanned: 0, marked: 0, failed: 0 });
+    await expect(repo.markDueCycles(AT, 100)).resolves.toMatchObject({ scanned: 0, marked: 0, failed: 0 });
     expect(await client!.ticketEvent.count({ where: { ticketId: ticket.id, eventType: "SLA_BREACHED" } })).toBe(2);
   });
 
@@ -163,7 +163,7 @@ describe("SLA breach worker trên MySQL", () => {
     });
     const repo = createSlaBreachRepository(client!);
 
-    await expect(repo.markDueCycles(AT, 100)).resolves.toEqual({ scanned: 1, marked: 1, failed: 0 });
+    await expect(repo.markDueCycles(AT, 100)).resolves.toMatchObject({ scanned: 1, marked: 1, failed: 0 });
     expect((await client!.ticketSlaCycle.findUniqueOrThrow({ where: { id: exact.first.id } })).status).toBe("ACTIVE");
     expect((await client!.ticketSlaCycle.findUniqueOrThrow({ where: { id: waiting.first.id } })).status).toBe("BREACHED");
     expect((await client!.ticketSlaCycle.findUniqueOrThrow({ where: { id: waiting.resolution.id } })).status).toBe("PAUSED");
@@ -184,5 +184,53 @@ describe("SLA breach worker trên MySQL", () => {
 
     expect(results.reduce((sum, result) => sum + result.marked, 0)).toBe(1);
     expect(await client!.ticketEvent.count({ where: { ticketId: ticket.id, eventType: "SLA_BREACHED" } })).toBe(1);
+  });
+
+  it("keyset (dueAt, id): con trỏ bỏ qua ứng viên trước nó, kể cả khi cùng dueAt; poll không con trỏ quét lại từ đầu", async () => {
+    const early = new Date(AT.getTime() - 3 * MINUTE);
+    const late = new Date(AT.getTime() - 2 * MINUTE);
+    const farFuture = new Date(AT.getTime() + 60 * MINUTE);
+    // b và c cùng dueAt: chỉ id phân biệt thứ tự. Resolution còn hạn nên chỉ First Response là ứng viên.
+    const a = await createTicketWithCycles(client!, { processingStatus: "OPEN", firstDueAt: early, resolutionDueAt: farFuture });
+    const b = await createTicketWithCycles(client!, { processingStatus: "OPEN", firstDueAt: late, resolutionDueAt: farFuture });
+    const c = await createTicketWithCycles(client!, { processingStatus: "OPEN", firstDueAt: late, resolutionDueAt: farFuture });
+    expect(a.first.id < b.first.id && b.first.id < c.first.id).toBe(true);
+    const repo = createSlaBreachRepository(client!);
+    const statusOf = async (id: bigint) => (await client!.ticketSlaCycle.findUniqueOrThrow({ where: { id } })).status;
+
+    // Cùng dueAt với b nhưng id lớn hơn: chỉ c. Nhánh `dueAt = x AND id > y`.
+    await expect(repo.markDueCycles(AT, 10, { dueAt: late, id: b.first.id })).resolves.toEqual({
+      scanned: 1,
+      marked: 1,
+      failed: 0,
+      nextCursor: { dueAt: late, id: c.first.id },
+    });
+    expect([await statusOf(a.first.id), await statusOf(b.first.id), await statusOf(c.first.id)]).toEqual([
+      "ACTIVE",
+      "ACTIVE",
+      "BREACHED",
+    ]);
+
+    // dueAt lớn hơn con trỏ: b (a bị bỏ qua dù vẫn quá hạn, c đã BREACHED). Nhánh `dueAt > x`.
+    await expect(repo.markDueCycles(AT, 10, { dueAt: early, id: a.first.id })).resolves.toEqual({
+      scanned: 1,
+      marked: 1,
+      failed: 0,
+      nextCursor: { dueAt: late, id: b.first.id },
+    });
+    expect([await statusOf(a.first.id), await statusOf(b.first.id)]).toEqual(["ACTIVE", "BREACHED"]);
+
+    // Không con trỏ (poll mới sau khi quét hết): ứng viên bị bỏ qua được thử lại, rồi hết ứng viên.
+    await expect(repo.markDueCycles(AT, 10)).resolves.toEqual({
+      scanned: 1,
+      marked: 1,
+      failed: 0,
+      nextCursor: { dueAt: early, id: a.first.id },
+    });
+    expect(await statusOf(a.first.id)).toBe("BREACHED");
+    await expect(repo.markDueCycles(AT, 10)).resolves.toEqual({ scanned: 0, marked: 0, failed: 0, nextCursor: null });
+    for (const { ticket } of [a, b, c]) {
+      expect(await client!.ticketEvent.count({ where: { ticketId: ticket.id, eventType: "SLA_BREACHED" } })).toBe(1);
+    }
   });
 });

@@ -6,13 +6,19 @@ export interface SlaBreachBatchResult {
   scanned: number;
   marked: number;
   failed: number;
+  nextCursor: SlaBreachCursor | null;
+}
+
+export interface SlaBreachCursor {
+  dueAt: Date;
+  id: bigint;
 }
 
 export interface SlaBreachRepository {
-  markDueCycles(at: Date, limit: number): Promise<SlaBreachBatchResult>;
+  markDueCycles(at: Date, limit: number, after?: SlaBreachCursor | null): Promise<SlaBreachBatchResult>;
 }
 
-type Candidate = { id: bigint; ticketId: bigint };
+type Candidate = { id: bigint; ticketId: bigint; dueAt: Date };
 
 type LockedTicket = {
   intakeStatus: string;
@@ -105,37 +111,51 @@ export function createSlaBreachRepository(
   prisma: Pick<PrismaClient, "$transaction" | "ticketSlaCycle">,
 ): SlaBreachRepository {
   return {
-    async markDueCycles(at, limit) {
+    async markDueCycles(at, limit, after) {
       const candidates = await prisma.ticketSlaCycle.findMany({
         where: {
           status: "ACTIVE",
           completedAt: null,
           breachedAt: null,
           dueAt: { lt: at },
-          OR: [
+          AND: [
             {
-              slaType: "FIRST_RESPONSE",
-              ticket: {
-                is: {
-                  intakeStatus: "ACCEPTED",
-                  processingStatus: { in: ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER"] },
+              OR: [
+                {
+                  slaType: "FIRST_RESPONSE",
+                  ticket: {
+                    is: {
+                      intakeStatus: "ACCEPTED",
+                      processingStatus: { in: ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER"] },
+                    },
+                  },
                 },
-              },
-            },
-            {
-              slaType: "RESOLUTION",
-              ticket: {
-                is: {
-                  intakeStatus: "ACCEPTED",
-                  processingStatus: { in: ["OPEN", "IN_PROGRESS"] },
+                {
+                  slaType: "RESOLUTION",
+                  ticket: {
+                    is: {
+                      intakeStatus: "ACCEPTED",
+                      processingStatus: { in: ["OPEN", "IN_PROGRESS"] },
+                    },
+                  },
                 },
-              },
+              ],
             },
+            ...(after
+              ? [
+                  {
+                    OR: [
+                      { dueAt: { gt: after.dueAt } },
+                      { dueAt: after.dueAt, id: { gt: after.id } },
+                    ],
+                  },
+                ]
+              : []),
           ],
         },
         orderBy: [{ dueAt: "asc" }, { id: "asc" }],
         take: limit,
-        select: { id: true, ticketId: true },
+        select: { id: true, ticketId: true, dueAt: true },
       });
 
       let marked = 0;
@@ -149,7 +169,13 @@ export function createSlaBreachRepository(
           failed += 1;
         }
       }
-      return { scanned: candidates.length, marked, failed };
+      const last = candidates.at(-1);
+      return {
+        scanned: candidates.length,
+        marked,
+        failed,
+        nextCursor: last ? { dueAt: last.dueAt, id: last.id } : null,
+      };
     },
   };
 }

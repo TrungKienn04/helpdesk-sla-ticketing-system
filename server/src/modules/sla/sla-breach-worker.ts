@@ -1,4 +1,4 @@
-import type { SlaBreachBatchResult, SlaBreachRepository } from "./sla-breach.repository.js";
+import type { SlaBreachBatchResult, SlaBreachCursor, SlaBreachRepository } from "./sla-breach.repository.js";
 
 export const SLA_BREACH_POLL_INTERVAL_MS = 30_000;
 const DEFAULT_BATCH_SIZE = 100;
@@ -26,6 +26,9 @@ export function createSlaBreachWorker(
 
   let timer: ReturnType<typeof setInterval> | undefined;
   let inFlight: Promise<number> | undefined;
+  // Keep a keyset position across batches and poll cycles so repeatedly failing old
+  // candidates cannot permanently occupy the first page and starve later cycles.
+  let cursor: SlaBreachCursor | null = null;
 
   const runOnce = (): Promise<number> => {
     if (inFlight) return inFlight;
@@ -35,12 +38,20 @@ export function createSlaBreachWorker(
       let marked = 0;
       let failed = 0;
       for (let batch = 0; batch < maxBatchesPerPoll; batch += 1) {
-        const result: SlaBreachBatchResult = await repository.markDueCycles(at, batchSize);
+        const result: SlaBreachBatchResult = await repository.markDueCycles(at, batchSize, cursor);
         marked += result.marked;
         failed += result.failed;
-        // Candidate lỗi đã rollback; để lượt poll kế tiếp thử lại thay vì chọn lại nó trong catch-up batch này.
-        if (result.failed > 0) break;
-        if (result.scanned < batchSize) break;
+        if (result.scanned < batchSize) {
+          // Reached the end of the current due-candidate set. Start from the oldest
+          // candidate on the next poll so failures get retried after later work.
+          cursor = null;
+          break;
+        }
+        if (!result.nextCursor) {
+          cursor = null;
+          break;
+        }
+        cursor = result.nextCursor;
       }
       if (failed > 0) onError();
       if (marked > 0) onMarked(marked);
