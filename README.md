@@ -276,7 +276,7 @@ helpdesk-sla-ticketing-system/
 
 ## Thiết lập và chạy dự án
 
-Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Backend có lệnh seed [dữ liệu demo](#dữ-liệu-demo) cho database dev. Chưa có manifest frontend để chạy thử toàn bộ ứng dụng.
+Repo hiện có manifest ở thư mục gốc và trong `server/`. Backend có khung TypeScript/ESM với endpoint health, kiểm tra cấu hình, trả lỗi JSON và test bằng Vitest/Supertest. Script `test` ở thư mục gốc là chỗ giữ chỗ. Backend có lệnh seed [dữ liệu demo](#dữ-liệu-demo) cho database dev, chỉ tạo dữ liệu nền (tài khoản, dự án, chính sách, SLA). Bộ ticket demo đầy đủ do lệnh riêng `db:seed:dataset` tạo, xem [Bộ dữ liệu demo đầy đủ](#bộ-dữ-liệu-demo-đầy-đủ); lệnh này chỉ chạy trên database demo cô lập. Chưa có manifest frontend để chạy thử toàn bộ ứng dụng.
 
 Chạy backend cần Node.js 26.13.1. Trong thư mục `server/`:
 
@@ -404,11 +404,64 @@ Các tài khoản do cùng một lần seed tạo dùng chung mật khẩu demo,
 | `PRJ-DEMO-005` | `customer@example.test`   | đã ngừng (`INACTIVE`) | 30 ngày trước                        |
 | `PRJ-DEMO-101` | `customer-b@example.test` | không thời hạn        | 30 ngày trước                        |
 
-Seed cũng tạo SLA `ACTIVE` cho bốn Priority theo bảng [Mốc mặc định theo Priority](#mốc-mặc-định-theo-priority). Chưa seed ticket.
+Seed cũng tạo SLA `ACTIVE` cho bốn Priority theo bảng [Mốc mặc định theo Priority](#mốc-mặc-định-theo-priority). `db:seed` không tạo ticket; ticket demo do `db:seed:dataset` tạo theo hướng dẫn ở [Bộ dữ liệu demo đầy đủ](#bộ-dữ-liệu-demo-đầy-đủ), chỉ trên database demo cô lập.
 
 Chạy lại chỉ tạo bản ghi còn thiếu, không sửa, xóa hay đặt lại mật khẩu. Vì vậy `PRJ-DEMO-002` hết bảo hành khoảng 80 ngày sau lần seed đầu. Lệnh dừng mà không ghi gì nếu email demo đã có với vai trò hoặc trạng thái khác, mã dự án demo thuộc Customer khác, hoặc có hai chính sách hỗ trợ trùng tên demo. SLA `ACTIVE` khác số phút, và chính sách hỗ trợ hoặc dự án đã bị đổi, được giữ nguyên và báo ra.
 
 Kết quả trên MySQL local, Windows, ngày 06/12/2026, sau khi thêm seed: `helpdesk_test` có 50 ca test database đạt và ba ca DDL được bỏ qua. Trên `helpdesk_dev`, lần seed đầu tạo 5 tài khoản, 3 chính sách hỗ trợ, 6 dự án và 4 SLA, lần hai không tạo thêm.
+
+#### Bộ dữ liệu demo đầy đủ
+
+`db:seed:dataset` tạo một bộ dữ liệu giả đủ lớn để demo Customer, Agent, Admin, hàng chờ claim, SLA và báo cáo. Dữ liệu được sinh từ mã TypeScript tất định trong `server/scripts/seed/` (không có file SQL hay dump), mô phỏng đúng hình dạng bản ghi của các luồng nghiệp vụ thật rồi kiểm các bất biến (SLA, phân công, quyền hiển thị) trước khi ghi. Mọi mốc thời gian được tính lùi từ lúc chạy seed. Lệnh này độc lập với `db:seed` ở trên: cùng chạy được trên một database vì dùng miền email và mã dự án riêng.
+
+> **Cảnh báo:** 67 tài khoản của bộ này dùng chung một mật khẩu demo. Chỉ chạy trên database demo cô lập chỉ chứa dữ liệu giả (local hoặc sandbox), không bao giờ trên production hay database có người dùng thật. Lệnh từ chối ghi nếu database có tài khoản có email không kết thúc bằng `.test`. Phát mật khẩu qua kênh riêng và đổi hoặc hủy sau buổi demo.
+
+**Seed không tự chạy.** Khởi động API và deploy không gọi seed. Không có endpoint seed hay reset, và không có lệnh xóa: dọn dữ liệu cần quy trình riêng có duyệt.
+
+| Nhóm                 | Số lượng                                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tài khoản            | 2 Admin, 40 Agent, 25 Customer, email `admin01`…`customer25@demo.example.test`                                                                         |
+| Dự án                | 50, mã `DEMO-P001`…`DEMO-P050`, mỗi Customer đúng 2; có dự án chưa bàn giao, gói hỗ trợ ngừng và hết bảo hành để thử lỗi tạo ticket                    |
+| Ticket (120)         | 20 `PENDING_REVIEW`, 12 `REJECTED`, 16 `OPEN`, 18 `IN_PROGRESS`, 14 `WAITING_FOR_CUSTOMER`, 18 `RESOLVED`, 22 `CLOSED`; subject `[DEMO-001]`…`[DEMO-120]` |
+| Phân công            | 80 ticket đã giao, mỗi Agent đúng 2; 8 `OPEN` chưa giao kèm claim `PENDING` để thử duyệt claim                                                         |
+| Kèm theo             | claim đủ trạng thái, tin nhắn công khai và ghi chú nội bộ, sự kiện, thông báo đã đọc và chưa đọc, nhật ký audit                                         |
+| SLA                  | cả `MET`, `BREACHED` đã và chưa hoàn tất, `ACTIVE`; ticket `WAITING_FOR_CUSTOMER` có Resolution `PAUSED`                                              |
+
+Các chu kỳ SLA đang `ACTIVE` còn ít nhất 2 giờ đến hạn khi seed xong, nên worker nền không đổi dữ liệu lúc API khởi động. Khi đến hạn, worker sẽ đánh dấu `BREACHED` như bình thường.
+
+**Biến môi trường** (đặt trong shell hoặc `server/.env`, không đưa vào Git):
+
+| Biến                 | Ý nghĩa                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| `DATABASE_URL`       | `mysql://` của tài khoản ứng dụng `helpdesk_app`, đúng database đích                     |
+| `SEED_DEMO_PASSWORD` | mật khẩu chung của tài khoản demo, ít nhất 12 ký tự, không chứa `<` hoặc `>`; không được in |
+
+**Xem kế hoạch, không cần database:**
+
+```bash
+npm run db:seed:dataset -- --dry-run
+```
+
+Lệnh in bảng số lượng sẽ tạo và không kết nối database.
+
+**Seed thật.** Ghi vào database. Chạy từ `server/` sau khi áp migration:
+
+```bash
+npm run db:seed:dataset -- --database=helpdesk_dev --confirm=create-demo-dataset --allow-public-key-retrieval
+```
+
+- Đích mặc định là `127.0.0.1:3307/helpdesk_dev`. Đích khác chỉ được ghi khi thêm đúng `--allow-target=<host>:<port>/<tên>` và đó là sandbox chỉ có dữ liệu giả.
+- Chỉ nhận tài khoản `helpdesk_app`, không dùng tài khoản migration hay root.
+- Ghi trong một transaction: lỗi thì hủy cả nhóm. Chạy lại khi đã đủ bộ thì không ghi gì thêm. Nếu database có một phần hoặc khác bộ, lệnh dừng và báo xung đột trước khi ghi.
+- Policy SLA `ACTIVE` đã có được giữ nguyên và dùng làm mốc. Priority nào thiếu thì seed tạo policy theo bảng [Mốc mặc định theo Priority](#mốc-mặc-định-theo-priority).
+
+**Kiểm tra kết quả:**
+
+1. Lệnh in dòng `db:seed:dataset đạt` kèm số bản ghi đã tạo, hoặc `bộ demo đã có đủ` nếu chạy lại. Số liệu khớp bảng trên.
+2. Đăng nhập một tài khoản (ví dụ `admin01@demo.example.test`) qua `POST /api/v1/auth/login` với mật khẩu đã đặt, rồi gọi `GET /api/v1/reports/tickets`: tổng ticket phải tăng đúng 120 so với trước khi seed.
+3. Đăng nhập Customer và Agent để xem danh sách ticket, thông báo và hàng chờ claim. Customer không thấy ghi chú nội bộ.
+
+Test tự động của bộ dữ liệu nằm ở `server/test/unit/demo-dataset.test.ts` (không cần database) và `server/test/db/demo-dataset.test.ts` (cần MySQL disposable theo quy trình test database).
 
 ### Quy trình đầy đủ dự kiến
 
