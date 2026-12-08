@@ -14,7 +14,8 @@
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",
     "db:check": "tsx --env-file-if-exists=.env scripts/check-db.ts",
-    "db:seed": "tsx --env-file-if-exists=.env scripts/seed-demo.ts"
+    "db:seed": "tsx --env-file-if-exists=.env scripts/seed-demo.ts",
+    "db:seed:dataset": "tsx --env-file-if-exists=.env scripts/seed-demo-dataset.ts"
   },
   "keywords": [],
   "author": "",
