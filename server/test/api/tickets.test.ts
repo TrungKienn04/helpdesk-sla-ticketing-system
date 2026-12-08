@@ -487,6 +487,73 @@ const acceptedRecord = (overrides: Partial<TicketRecord> = {}): TicketRecord => 
 });
 
 describe("GET /api/v1/tickets/{ticketId}", () => {
+  it("tính trạng thái SLA hiệu lực khi quá hạn mà không ghi vào bản ghi", async () => {
+    const record = acceptedRecord({
+      slaCycles: [
+        {
+          slaType: "FIRST_RESPONSE",
+          status: "ACTIVE",
+          targetMinutes: 15,
+          startedAt: new Date(NOW.getTime() - 16 * 60_000),
+          dueAt: new Date(NOW.getTime() - 1),
+          completedAt: null,
+          breachedAt: null,
+        },
+        {
+          slaType: "RESOLUTION",
+          status: "ACTIVE",
+          targetMinutes: 480,
+          startedAt: new Date(NOW.getTime() - 480 * 60_000),
+          dueAt: NOW,
+          completedAt: null,
+          breachedAt: null,
+        },
+      ],
+    });
+    records.set("201", record);
+
+    const response = await get(CUSTOMER_A, "201");
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.sla.map((cycle: { status: string }) => cycle.status)).toEqual(["BREACHED", "ACTIVE"]);
+    expect(response.body.data.sla[0].breachedAt).toBeNull();
+    expect(record.slaCycles.map((cycle) => cycle.status)).toEqual(["ACTIVE", "ACTIVE"]);
+  });
+
+  it("GET không tính Resolution đang pause là quá hạn nhưng First Response vẫn chạy khi Customer chờ", async () => {
+    const record = acceptedRecord({
+      processingStatus: "WAITING_FOR_CUSTOMER",
+      slaCycles: [
+        {
+          slaType: "FIRST_RESPONSE",
+          status: "ACTIVE",
+          targetMinutes: 15,
+          startedAt: new Date(NOW.getTime() - 16 * 60_000),
+          dueAt: new Date(NOW.getTime() - 1),
+          completedAt: null,
+          breachedAt: null,
+        },
+        {
+          slaType: "RESOLUTION",
+          status: "PAUSED",
+          targetMinutes: 480,
+          startedAt: new Date(NOW.getTime() - 9 * 60 * 60_000),
+          dueAt: new Date(NOW.getTime() - 60 * 60_000),
+          completedAt: null,
+          breachedAt: null,
+        },
+      ],
+    });
+    records.set("202", record);
+
+    const response = await get(CUSTOMER_A, "202");
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.sla.map((cycle: { status: string }) => cycle.status)).toEqual(["BREACHED", "PAUSED"]);
+    expect(record.slaCycles.map((cycle) => cycle.status)).toEqual(["ACTIVE", "PAUSED"]);
+    expect(record.processingStatus).toBe("WAITING_FOR_CUSTOMER");
+  });
+
   it("Customer sở hữu đọc ticket PENDING_REVIEW: các trường vận hành đều null và không có trường nội bộ", async () => {
     const created = await post(CUSTOMER_A, validBody);
     records.set("104", pendingRecord("104", inserted[0]!));

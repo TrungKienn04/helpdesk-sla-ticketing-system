@@ -38,7 +38,8 @@ export function createSlaBreachWorker(
         const result: SlaBreachBatchResult = await repository.markDueCycles(at, batchSize);
         marked += result.marked;
         failed += result.failed;
-        if (result.failed > 0 && result.marked === 0) break;
+        // Candidate lỗi đã rollback; để lượt poll kế tiếp thử lại thay vì chọn lại nó trong catch-up batch này.
+        if (result.failed > 0) break;
         if (result.scanned < batchSize) break;
       }
       if (failed > 0) onError();

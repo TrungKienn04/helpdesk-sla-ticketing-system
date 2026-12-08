@@ -104,8 +104,32 @@ export type AdminTicketDetail = Omit<TicketDetail, "review"> & {
 const iso = (value: Date) => value.toISOString();
 const isoOrNull = (value: Date | null) => (value ? value.toISOString() : null);
 
+function effectiveSlaStatus(
+  record: TicketRecord,
+  cycle: SlaCycleRecord,
+  at: Date,
+): SlaStatus {
+  if (
+    record.intakeStatus !== "ACCEPTED" ||
+    cycle.status !== "ACTIVE" ||
+    cycle.completedAt !== null ||
+    cycle.breachedAt !== null
+  ) {
+    return cycle.status;
+  }
+
+  const eligibleProcessingStatuses =
+    cycle.slaType === "FIRST_RESPONSE"
+      ? ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER"]
+      : ["OPEN", "IN_PROGRESS"];
+  if (!record.processingStatus || !eligibleProcessingStatuses.includes(record.processingStatus)) return cycle.status;
+
+  // GET reports the effective overdue state without writing status/breachedAt.
+  return cycle.dueAt.getTime() < at.getTime() ? "BREACHED" : cycle.status;
+}
+
 // Chọn trường theo danh sách cho phép: không trải nguyên bản ghi nên trường nội bộ không thể lọt ra.
-export function toTicketDetail(record: TicketRecord): TicketDetail {
+export function toTicketDetail(record: TicketRecord, effectiveAt?: Date): TicketDetail {
   const { review } = record;
   const confirmed: Targets | null =
     record.priority && record.firstResponseTargetMinutes !== null && record.resolutionTargetMinutes !== null
@@ -144,7 +168,7 @@ export function toTicketDetail(record: TicketRecord): TicketDetail {
     },
     sla: record.slaCycles.map((cycle) => ({
       type: cycle.slaType,
-      status: cycle.status,
+      status: effectiveAt ? effectiveSlaStatus(record, cycle, effectiveAt) : cycle.status,
       targetMinutes: cycle.targetMinutes,
       startedAt: iso(cycle.startedAt),
       dueAt: iso(cycle.dueAt),
@@ -194,9 +218,9 @@ export function toAgentTicketSummary(record: TicketSummaryRecord, agentId: strin
 }
 
 // Chọn trường theo danh sách cho phép. Ứng viên không có dự án, xét duyệt, SLA, người yêu cầu hay người phụ trách.
-export function toAgentTicketDetail(record: TicketRecord, agentId: string): AgentTicketDetail {
+export function toAgentTicketDetail(record: TicketRecord, agentId: string, effectiveAt?: Date): AgentTicketDetail {
   const relation = relationOrThrow(record, agentId);
-  if (relation === "ASSIGNED_TO_ME") return { ...toTicketDetail(record), relation };
+  if (relation === "ASSIGNED_TO_ME") return { ...toTicketDetail(record, effectiveAt), relation };
   if (record.priority === null) throw new Error("Ứng viên phải có Priority.");
   return {
     id: record.id,
@@ -208,8 +232,8 @@ export function toAgentTicketDetail(record: TicketRecord, agentId: string): Agen
   };
 }
 
-export function toAdminTicketDetail(record: TicketRecord): AdminTicketDetail {
-  const detail = toTicketDetail(record);
+export function toAdminTicketDetail(record: TicketRecord, effectiveAt?: Date): AdminTicketDetail {
+  const detail = toTicketDetail(record, effectiveAt);
   return {
     ...detail,
     requesterId: record.requesterId,

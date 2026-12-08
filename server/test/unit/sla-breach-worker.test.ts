@@ -84,4 +84,21 @@ describe("createSlaBreachWorker", () => {
     await expect(worker.runOnce()).resolves.toBe(0);
     expect(markDueCycles).toHaveBeenCalledOnce();
   });
+
+  it("sau batch lỗi một phần, chỉ thử lại chu kỳ lỗi ở lượt poll kế tiếp", async () => {
+    const markDueCycles = vi
+      .fn()
+      .mockResolvedValueOnce({ scanned: 2, marked: 1, failed: 1 })
+      .mockResolvedValueOnce({ scanned: 1, marked: 1, failed: 0 });
+    const worker = createSlaBreachWorker(
+      { markDueCycles },
+      { now: () => at, batchSize: 2, maxBatchesPerPoll: 5, onError: vi.fn() },
+    );
+
+    await expect(worker.runOnce()).resolves.toBe(1);
+    expect(markDueCycles).toHaveBeenCalledOnce();
+
+    await expect(worker.runOnce()).resolves.toBe(1);
+    expect(markDueCycles).toHaveBeenCalledTimes(2);
+  });
 });

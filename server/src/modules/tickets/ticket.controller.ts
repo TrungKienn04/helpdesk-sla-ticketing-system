@@ -25,7 +25,7 @@ function toClaim(claim: ClaimRecord) {
   };
 }
 
-export function createTicketController(service: TicketService) {
+export function createTicketController(service: TicketService, now: () => Date = () => new Date()) {
   const create: RequestHandler = async (req, res) => {
     // Body đã qua validateBody: chuỗi đã trim, số phút là số nguyên dương.
     const record = await service.createTicket(getAuth(res).userId, req.body as CreateTicketInput);
@@ -36,13 +36,14 @@ export function createTicketController(service: TicketService) {
     const auth = getAuth(res);
     const { ticketId } = res.locals.params as { ticketId: string };
     const record = await service.getTicket(auth, ticketId);
+    const effectiveAt = now();
     // Mapper theo vai trò chọn trường theo danh sách cho phép. Chỉ Agent nhận `relation`.
     const data =
       auth.role === "ADMIN"
-        ? toAdminTicketDetail(record)
+        ? toAdminTicketDetail(record, effectiveAt)
         : auth.role === "AGENT"
-          ? toAgentTicketDetail(record, auth.userId)
-          : toTicketDetail(record);
+          ? toAgentTicketDetail(record, auth.userId, effectiveAt)
+          : toTicketDetail(record, effectiveAt);
     res.status(200).json({ data });
   };
 

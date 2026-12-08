@@ -218,7 +218,7 @@ export interface TicketRouterDeps {
 
 export function createTicketRouter(deps: TicketRouterDeps): Router {
   const { config, findAccount, repository, now } = deps;
-  const controller = createTicketController(createTicketService({ repository, ...(now && { now }) }));
+  const controller = createTicketController(createTicketService({ repository, ...(now && { now }) }), now);
   const authenticate = createAuthenticate({ config, findAccount, ...(now && { now }) });
 
   const router = express.Router();
