@@ -119,6 +119,13 @@ export type AdminTicketDetail = Omit<TicketDetail, "review"> & {
   review: TicketDetail["review"] & { reviewedByUserId: string | null };
 };
 
+// GET /projects/eligible-for-ticket (Customer): dự án của chính Customer đang đủ điều kiện tạo ticket. Dùng `code` làm projectCode.
+export interface EligibleProject {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export interface CreateTicketBody {
   projectCode: string;
   subject: string;

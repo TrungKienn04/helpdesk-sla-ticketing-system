@@ -1,11 +1,16 @@
 import { request } from "../http";
-import type { AcceptTicketBody, AdminTicketDetail, AgentTicketDetail, AgentTicketSummary, Claim, ClaimListQuery, CreateTicketBody, Priority, SlaOptions, TicketDetail, TicketListQuery, TicketSummary } from "../types";
+import type { AcceptTicketBody, AdminTicketDetail, AgentTicketDetail, AgentTicketSummary, Claim, ClaimListQuery, CreateTicketBody, EligibleProject, Priority, SlaOptions, TicketDetail, TicketListQuery, TicketSummary } from "../types";
 
 // docs/05 mục 11.2 (sla-options, tickets) và 11.3 (accept, reject). ID luôn là chuỗi và được mã hóa khi đưa vào đường dẫn.
 const ticketPath = (id: string) => `/tickets/${encodeURIComponent(id)}`;
 
 export function getSlaOptions(priority: Priority, signal?: AbortSignal) {
   return request<SlaOptions>("/sla-options", { query: { priority }, signal });
+}
+
+// Không nhận query (customerId, page, q đều bị 400); phạm vi lấy từ token. POST /tickets vẫn kiểm lại quyền sở hữu và điều kiện.
+export function listEligibleProjects(signal?: AbortSignal) {
+  return request<EligibleProject[]>("/projects/eligible-for-ticket", { signal });
 }
 
 export function createTicket(body: CreateTicketBody) {

@@ -7,7 +7,7 @@ import { localizeFieldMessage } from "../../api/messages";
 import { errorBody } from "../../mocks/errors";
 import { server } from "../../mocks/server";
 import { store } from "../../mocks/tickets";
-import { currentPath, renderApp, signInAs } from "../../test/utils";
+import { currentPath, pickProject, renderApp, signInAs } from "../../test/utils";
 
 // Ký tự chỉ có trong tiếng Việt (có dấu). Dữ liệu seed trong vùng nội dung chính đều là ASCII nên UI cố định không được chứa các ký tự này (tên người dùng ở header là dữ liệu, không tính).
 const VIETNAMESE = /[ăâđêôơưàáạảãằắặẳẵầấậẩẫèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]/i;
@@ -32,7 +32,7 @@ describe("Quy tắc ngôn ngữ: UI cố định tiếng Anh, nội dung ngườ
     signInAs("CUSTOMER");
     renderApp("/customer/requests/new");
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText("Project code *"), "PRJ-OK");
+    await pickProject(user, "PRJ-OK");
     await user.type(screen.getByLabelText("Subject *"), VI_SUBJECT);
     await user.click(screen.getByLabelText("Description *"));
     await user.paste(VI_DESCRIPTION);
@@ -58,7 +58,7 @@ describe("Quy tắc ngôn ngữ: UI cố định tiếng Anh, nội dung ngườ
     signInAs("CUSTOMER");
     const { router } = renderApp("/customer/requests/new");
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText("Project code *"), "PRJ-OK");
+    await pickProject(user, "PRJ-OK");
     await user.type(screen.getByLabelText("Subject *"), `  ${VI_SUBJECT}  `);
     await user.click(screen.getByLabelText("Description *"));
     await user.paste(VI_DESCRIPTION);
@@ -179,7 +179,7 @@ describe("422 giới hạn độ dài của backend hiển thị tiếng Anh, đ
     signInAs("CUSTOMER");
     renderApp("/customer/requests/new");
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText("Project code *"), "PRJ-OK");
+    await pickProject(user, "PRJ-OK");
     await user.type(screen.getByLabelText("Subject *"), "Tiêu đề");
     await user.type(screen.getByLabelText("Description *"), "Mô tả");
     await user.click(screen.getByRole("button", { name: /^Priority/ }));
@@ -189,7 +189,7 @@ describe("422 giới hạn độ dài của backend hiển thị tiếng Anh, đ
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: /Submit request/ }));
     for (const [label, text] of [
-      ["Project code *", "Required, up to 64 characters."],
+      ["Project *", "Required, up to 64 characters."],
       ["Subject *", "Required, up to 200 characters."],
       ["Description *", "Required, up to 4,000 characters."],
     ] as const) {
@@ -219,9 +219,8 @@ describe("422 giới hạn độ dài của backend hiển thị tiếng Anh, đ
   });
 });
 
-describe("Submit: biên độ dài phía client khớp backend (projectCode 64, subject 200, description 4000)", () => {
+describe("Submit: biên độ dài phía client khớp backend (subject 200, description 4000)", () => {
   it.each([
-    ["Project code *", 64, "Project code must be 64 characters or fewer."],
     ["Subject *", 200, "Subject must be 200 characters or fewer."],
     ["Description *", 4000, "Description must be 4000 characters or fewer."],
   ])("%s: đúng giới hạn thì gửi được, vượt 1 ký tự thì báo lỗi tiếng Anh và không gửi", async (label, max, message) => {
@@ -229,7 +228,7 @@ describe("Submit: biên độ dài phía client khớp backend (projectCode 64, 
     renderApp("/customer/requests/new");
     const user = userEvent.setup();
     const fill = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
-    fill("Project code *", "PRJ-OK");
+    await pickProject(user, "PRJ-OK");
     fill("Subject *", "Tiêu đề");
     fill("Description *", "Mô tả");
     fill(label, "ế".repeat(max + 1)); // ký tự đa byte: đếm theo code point
@@ -241,7 +240,7 @@ describe("Submit: biên độ dài phía client khớp backend (projectCode 64, 
     await user.click(screen.getByRole("button", { name: /Submit request/ }));
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(store.createCalls).toHaveLength(0);
-    fill(label, label === "Project code *" ? "P".repeat(max) : "ế".repeat(max));
+    fill(label, "ế".repeat(max));
     await user.click(screen.getByRole("button", { name: /Submit request/ }));
     await waitFor(() => expect(store.createCalls).toHaveLength(1));
   });

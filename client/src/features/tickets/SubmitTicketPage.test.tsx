@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it } from "vitest";
 
+import { errorBody } from "../../mocks/errors";
 import { server } from "../../mocks/server";
 import { slaState, store } from "../../mocks/tickets";
-import { currentPath, renderApp, signInAs } from "../../test/utils";
+import { currentPath, pickProject, renderApp, signInAs } from "../../test/utils";
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -27,7 +28,7 @@ async function applyPriority(user: User, priority = "High") {
 }
 
 async function fillForm(user: User, over: { projectCode?: string; subject?: string; description?: string } = {}) {
-  await user.type(screen.getByLabelText("Project code *"), over.projectCode ?? "PRJ-OK");
+  await pickProject(user, over.projectCode ?? "PRJ-OK");
   await user.type(screen.getByLabelText("Subject *"), over.subject ?? "  Cannot export  ");
   await user.type(screen.getByLabelText("Description *"), over.description ?? "Steps to reproduce");
 }
@@ -288,12 +289,14 @@ describe("Submit a request: gửi ticket", () => {
 
   it("để trống: lỗi tại từng trường, focus trường đầu tiên và không gửi request", async () => {
     const { user } = setup();
+    await screen.findByRole("option", { name: /PRJ-OK/ });
     await submit(user);
-    expect(await screen.findByText("Enter the project code.")).toBeInTheDocument();
+    expect(await screen.findByText("Select a project.")).toBeInTheDocument();
     expect(screen.getByText("Enter a subject.")).toBeInTheDocument();
     expect(screen.getByText("Enter a description.")).toBeInTheDocument();
     expect(screen.getByText("Select a priority and apply it.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Project code *")).toHaveFocus();
+    expect(screen.getByLabelText("Project *")).toHaveFocus();
+    expect(screen.getByLabelText("Project *")).toHaveAttribute("aria-invalid", "true");
     expect(store.createCalls).toHaveLength(0);
   });
 
@@ -307,26 +310,45 @@ describe("Submit a request: gửi ticket", () => {
     expect(store.createCalls).toHaveLength(0);
   });
 
-  it("mã dự án sai (hoặc của Customer khác): cùng một lỗi tại ô, giữ toàn bộ dữ liệu", async () => {
+  it("dự án vừa bị gỡ khỏi danh sách (PROJECT_CODE_INVALID): lỗi tại bộ chọn, tải lại danh sách, bỏ chọn mã cũ, giữ toàn bộ dữ liệu khác", async () => {
+    let calls = 0;
+    server.use(
+      http.get("*/api/v1/projects/eligible-for-ticket", () => {
+        calls += 1;
+        const data = calls === 1 ? [{ id: "12", code: "PRJ-OTHER", name: "Retired project" }, { id: "10", code: "PRJ-OK", name: "ERP rollout" }] : [{ id: "10", code: "PRJ-OK", name: "ERP rollout" }];
+        return HttpResponse.json({ data, pagination: { page: 1, pageSize: 100, total: data.length } });
+      }),
+    );
     const { user } = setup();
     await fillForm(user, { projectCode: "PRJ-OTHER" });
     await applyPriority(user);
     await submit(user);
-    expect(await screen.findByText("Invalid project code.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Project code *")).toHaveFocus();
-    expect(screen.getByLabelText("Project code *")).toHaveValue("PRJ-OTHER");
+    expect(await screen.findByText("This project is no longer available. Choose another project.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Project *")).toHaveFocus();
+    await waitFor(() => expect(calls).toBe(2));
+    await waitFor(() => expect(screen.queryByRole("option", { name: /PRJ-OTHER/ })).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Project *")).toHaveValue("");
+    expect(screen.getByText("This project is no longer available. Choose another project.")).toBeInTheDocument();
     expect(screen.getByLabelText("Subject *")).toHaveValue("  Cannot export  ");
     expect(screen.getByLabelText("Description *")).toHaveValue("Steps to reproduce");
     expect(screen.getByText(/First response 1 hr \(Default/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Project *"), "PRJ-OK");
+    expect(screen.queryByText("This project is no longer available. Choose another project.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit request" })).toBeEnabled();
   });
 
-  it("dự án không đủ điều kiện hỗ trợ: lỗi riêng tại ô mã dự án", async () => {
+  it("dự án hết đủ điều kiện giữa hai lần gọi (PROJECT_NOT_ELIGIBLE): lỗi riêng tại bộ chọn, hướng dẫn liên hệ Admin", async () => {
+    server.use(
+      http.get("*/api/v1/projects/eligible-for-ticket", () =>
+        HttpResponse.json({ data: [{ id: "13", code: "PRJ-EXPIRED", name: "Expired warranty" }], pagination: { page: 1, pageSize: 100, total: 1 } }),
+      ),
+    );
     const { user } = setup();
     await fillForm(user, { projectCode: "PRJ-EXPIRED" });
     await applyPriority(user);
     await submit(user);
-    expect(await screen.findByText("This project is not eligible for support right now.")).toBeInTheDocument();
+    expect(await screen.findByText("This project is not eligible for support right now. Choose another project or contact your Admin.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Subject *")).toHaveValue("  Cannot export  ");
   });
 
   it("SLA_OPTION_INVALID: giữ các trường khác, bỏ cặp đã áp, tải lại lựa chọn ở 0% và khóa Submit đến khi Apply lại", async () => {
@@ -422,5 +444,92 @@ describe("Submit a request: quyền theo vai trò", () => {
   it("chưa đăng nhập: về Sign in", async () => {
     const { router } = renderApp("/customer/requests/new");
     await waitFor(() => expect(currentPath(router)).toMatch(/^\/login/));
+  });
+});
+
+describe("Submit a request: bộ chọn dự án", () => {
+  it("tải danh sách từ endpoint, hiện tên và mã, chọn một dự án thì gửi đúng projectCode của nó", async () => {
+    const { user, router } = setup();
+    const select = screen.getByLabelText("Project *");
+    expect(select).toBeDisabled();
+    expect(await screen.findByRole("option", { name: "ERP rollout (PRJ-OK)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Booking portal (PRJ-WEB-2026)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Select a project" })).toBeInTheDocument();
+    expect(select).toBeEnabled();
+    expect(screen.queryByRole("textbox", { name: /Project/ })).not.toBeInTheDocument();
+    await fillForm(user, { projectCode: "PRJ-WEB-2026" });
+    expect(select).toHaveValue("PRJ-WEB-2026");
+    await applyPriority(user, "High");
+    await submit(user);
+    await waitFor(() => expect(currentPath(router)).toBe("/customer/requests/105"));
+    expect(store.createCalls).toEqual([expect.objectContaining({ projectCode: "PRJ-WEB-2026" })]);
+  });
+
+  it("danh sách rỗng: hướng dẫn liên hệ Admin, bộ chọn khóa, không có ô gõ mã, Submit báo chưa chọn và không gửi", async () => {
+    server.use(http.get("*/api/v1/projects/eligible-for-ticket", () => HttpResponse.json({ data: [], pagination: { page: 1, pageSize: 100, total: 0 } })));
+    const { user } = setup();
+    expect(await screen.findByText(/Contact your Admin to check that your project has been handed over/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Project *")).toBeDisabled();
+    expect(screen.getByRole("option", { name: "No projects available" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /Project/ })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Subject *"), "Cannot export");
+    await user.type(screen.getByLabelText("Description *"), "Steps");
+    await applyPriority(user);
+    await submit(user);
+    expect(await screen.findByText("Select a project.")).toBeInTheDocument();
+    expect(store.createCalls).toHaveLength(0);
+    expect(screen.getByLabelText("Subject *")).toHaveValue("Cannot export");
+  });
+
+  it("API lỗi: thông báo và nút Try again, không có ô nhập dự phòng, giữ dữ liệu form; thử lại thành công thì chọn và gửi được", async () => {
+    let fail = true;
+    server.use(
+      http.get("*/api/v1/projects/eligible-for-ticket", () =>
+        fail
+          ? HttpResponse.json(errorBody("INTERNAL_ERROR", "x"), { status: 500 })
+          : HttpResponse.json({ data: [{ id: "10", code: "PRJ-OK", name: "ERP rollout" }], pagination: { page: 1, pageSize: 100, total: 1 } }),
+      ),
+    );
+    const { user, router } = setup();
+    expect(await screen.findByText("Something went wrong on our side, so your projects couldn't be loaded.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Project *")).toBeDisabled();
+    expect(screen.queryByRole("textbox", { name: /Project/ })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Subject *"), "Cannot export");
+    await user.type(screen.getByLabelText("Description *"), "Steps to reproduce");
+    await applyPriority(user);
+    await submit(user);
+    expect(await screen.findByText("Select a project.")).toBeInTheDocument();
+    expect(store.createCalls).toHaveLength(0);
+
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("option", { name: "ERP rollout (PRJ-OK)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Subject *")).toHaveValue("Cannot export");
+    expect(screen.getByLabelText("Description *")).toHaveValue("Steps to reproduce");
+    await user.selectOptions(screen.getByLabelText("Project *"), "PRJ-OK");
+    await submit(user);
+    await waitFor(() => expect(currentPath(router)).toBe("/customer/requests/105"));
+    expect(store.createCalls).toEqual([expect.objectContaining({ projectCode: "PRJ-OK", subject: "Cannot export" })]);
+  });
+
+  it("không kết nối được máy chủ: thông báo mất kết nối và Try again", async () => {
+    server.use(http.get("*/api/v1/projects/eligible-for-ticket", () => HttpResponse.error()));
+    setup();
+    expect(await screen.findByText("Can't reach the server, so your projects couldn't be loaded.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("endpoint không nhận tham số: request không có query string", async () => {
+    let search = "?";
+    server.use(
+      http.get("*/api/v1/projects/eligible-for-ticket", ({ request }) => {
+        search = new URL(request.url).search;
+        return HttpResponse.json({ data: [], pagination: { page: 1, pageSize: 100, total: 0 } });
+      }),
+    );
+    setup();
+    await screen.findByText(/Contact your Admin/);
+    expect(search).toBe("");
   });
 });

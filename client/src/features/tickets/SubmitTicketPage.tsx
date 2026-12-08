@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -7,12 +7,13 @@ import { ApiError, NetworkError, isIgnorable } from "../../api/errors";
 import type { CreateTicketBody, Priority } from "../../api/types";
 import { codePointLength } from "../../lib/codepoints";
 import { Banner, Field, Icon, LabelText, PrimaryButton } from "../../ui/primitives";
+import { ProjectField } from "./ProjectField";
 import { type AppliedSla, PrioritySlaField } from "./SlaPicker";
 
 type FieldName = "projectCode" | "subject" | "description" | "priority";
 type Errors = Partial<Record<FieldName, string>>;
 
-const LIMITS = { projectCode: 64, subject: 200, description: 4000 } as const;
+const LIMITS = { subject: 200, description: 4000 } as const;
 const FIELD_ORDER: FieldName[] = ["projectCode", "subject", "description", "priority"];
 
 // Mẫu: một card duy nhất chứa ba nhóm, ngăn cách bằng đường kẻ.
@@ -25,8 +26,9 @@ const TEXTAREA =
 // Kiểm ở client chỉ để báo sớm; backend vẫn kiểm lại. Độ dài tính theo code point sau khi cắt khoảng trắng hai đầu.
 function validate(values: { projectCode: string; subject: string; description: string }, applied: AppliedSla | null): { errors: Errors; body: CreateTicketBody | null } {
   const errors: Errors = {};
+  // Mã dự án đến từ danh sách bộ chọn, không do người dùng gõ nên không có giới hạn độ dài ở client.
+  if (!values.projectCode) errors.projectCode = "Select a project.";
   const checks = [
-    ["projectCode", "Enter the project code.", `Project code must be ${LIMITS.projectCode} characters or fewer.`],
     ["subject", "Enter a subject.", `Subject must be ${LIMITS.subject} characters or fewer.`],
     ["description", "Enter a description.", `Description must be ${LIMITS.description} characters or fewer.`],
   ] as const;
@@ -40,7 +42,7 @@ function validate(values: { projectCode: string; subject: string; description: s
   return {
     errors,
     body: {
-      projectCode: values.projectCode.trim(),
+      projectCode: values.projectCode,
       subject: values.subject.trim(),
       description: values.description.trim(),
       priority: applied.priority,
@@ -52,6 +54,7 @@ function validate(values: { projectCode: string; subject: string; description: s
 
 export function SubmitTicketPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [projectCode, setProjectCode] = useState("");
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
@@ -62,7 +65,7 @@ export function SubmitTicketPage() {
   const appliedRef = useRef<AppliedSla | null>(null);
   appliedRef.current = applied;
   const inFlight = useRef(false);
-  const refs = { projectCode: useRef<HTMLInputElement>(null), subject: useRef<HTMLInputElement>(null), description: useRef<HTMLTextAreaElement>(null) };
+  const refs = { projectCode: useRef<HTMLSelectElement>(null), subject: useRef<HTMLInputElement>(null), description: useRef<HTMLTextAreaElement>(null) };
   const priorityRef = useRef<HTMLDivElement>(null);
 
   function focusFirst(next: Errors) {
@@ -80,12 +83,14 @@ export function SubmitTicketPage() {
       if (isIgnorable(failure)) return;
       if (failure instanceof ApiError) {
         if (failure.code === "PROJECT_CODE_INVALID") {
-          const next = { projectCode: "Invalid project code." };
+          void queryClient.invalidateQueries({ queryKey: ["eligible-projects"] });
+          const next = { projectCode: "This project is no longer available. Choose another project." };
           setErrors(next);
           return focusFirst(next);
         }
         if (failure.code === "PROJECT_NOT_ELIGIBLE") {
-          const next = { projectCode: "This project is not eligible for support right now." };
+          void queryClient.invalidateQueries({ queryKey: ["eligible-projects"] });
+          const next = { projectCode: "This project is not eligible for support right now. Choose another project or contact your Admin." };
           setErrors(next);
           return focusFirst(next);
         }
@@ -158,21 +163,14 @@ export function SubmitTicketPage() {
           <h2 id="grp-project" className="font-title text-panel-title">
             Project
           </h2>
-          <Field
-            id="project-code"
-            label="Project code *"
-            type="text"
-            autoComplete="off"
-            placeholder="PRJ-ERP-2026"
+          <ProjectField
             value={projectCode}
-            onChange={(event) => {
-              setProjectCode(event.target.value);
-              clear("projectCode");
+            onChange={(code) => {
+              setProjectCode(code);
+              if (code) clear("projectCode");
             }}
-            hint="Use the code on your handover document, for example PRJ-ERP-2026."
             error={errors.projectCode}
-            inputRef={refs.projectCode}
-            className="font-mono"
+            selectRef={refs.projectCode}
           />
         </section>
 

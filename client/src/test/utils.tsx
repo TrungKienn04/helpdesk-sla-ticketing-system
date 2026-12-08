@@ -1,4 +1,5 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import type userEvent from "@testing-library/user-event";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 
@@ -34,4 +35,10 @@ export function deferred<T = void>() {
     resolve = r;
   });
   return { promise, resolve };
+}
+
+// Chọn dự án trong bộ chọn của form tạo ticket: đợi danh sách tải xong rồi chọn theo mã.
+export async function pickProject(user: ReturnType<typeof userEvent.setup>, code: string): Promise<void> {
+  await screen.findByRole("option", { name: new RegExp(`\\(${code}\\)$`) });
+  await user.selectOptions(screen.getByLabelText("Project *"), code);
 }

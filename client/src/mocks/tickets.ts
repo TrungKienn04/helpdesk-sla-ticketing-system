@@ -143,7 +143,20 @@ export function customerView(ticket: AdminTicketDetail): TicketDetail {
   return { ...rest, review: publicReview };
 }
 
+// Dự án mặc định của Customer mock. Test tình huống khác (rỗng, lỗi, dự án hết hợp lệ) ghi đè bằng server.use.
+export const eligibleProjects = [
+  { id: "10", code: "PRJ-OK", name: "ERP rollout" },
+  { id: "11", code: "PRJ-WEB-2026", name: "Booking portal" },
+];
+
 export const ticketHandlers = [
+  http.get(`${API}/projects/eligible-for-ticket`, ({ request }) => {
+    const user = userForToken(request.headers.get("Authorization"));
+    if (!user) return unauthorized();
+    if (user.role !== "CUSTOMER") return forbidden();
+    if ([...new URL(request.url).searchParams.keys()].length > 0) return HttpResponse.json(errorBody("INVALID_REQUEST", "x"), { status: 400 });
+    return HttpResponse.json({ data: eligibleProjects, pagination: { page: 1, pageSize: 100, total: eligibleProjects.length } });
+  }),
   http.get(`${API}/sla-options`, ({ request }) => {
     const user = userForToken(request.headers.get("Authorization"));
     if (!user) return unauthorized();
