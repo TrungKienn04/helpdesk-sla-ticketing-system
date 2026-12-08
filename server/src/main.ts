@@ -3,6 +3,7 @@ import { type AppConfig, loadAppConfig } from "./config/app-config.js";
 import { ConfigError } from "./config/env.js";
 import { createAdminRepository } from "./modules/admin/admin.repository.js";
 import { createAuthRepository } from "./modules/auth/auth.repository.js";
+import { createProjectRepository } from "./modules/projects/project.repository.js";
 import { createReportRepository } from "./modules/reports/report.repository.js";
 import { createSlaRepository } from "./modules/sla/sla.repository.js";
 import { createSlaBreachRepository } from "./modules/sla/sla-breach.repository.js";
@@ -53,6 +54,7 @@ async function start(config: AppConfig): Promise<void> {
     ticketRepository: createTicketRepository(prisma),
     adminRepository: createAdminRepository(prisma),
     reportRepository: createReportRepository(prisma),
+    projectRepository: createProjectRepository(prisma),
   });
   const slaBreachWorker = createSlaBreachWorker(createSlaBreachRepository(prisma));
   const server = app.listen(config.port, HOST, () => {

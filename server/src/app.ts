@@ -11,6 +11,8 @@ import { createSlaRouter } from "./modules/sla/sla.routes.js";
 import type { TicketRepository } from "./modules/tickets/ticket.repository.js";
 import { createConversationRouter } from "./modules/tickets/conversation.routes.js";
 import { createNotificationRouter } from "./modules/tickets/notification.routes.js";
+import type { ProjectRepository } from "./modules/projects/project.repository.js";
+import { createProjectRouter } from "./modules/projects/project.routes.js";
 import { createReportRouter } from "./modules/reports/report.routes.js";
 import type { ReportRepository } from "./modules/reports/report.repository.js";
 import { createMeRouter, createTicketRouter } from "./modules/tickets/ticket.routes.js";
@@ -22,9 +24,10 @@ export interface AppDeps {
   authRepository: AuthRepository;
   slaRepository: SlaRepository;
   ticketRepository: TicketRepository;
-  // Tùy chọn để test cũ không phải khai báo. main.ts luôn truyền cả hai.
+  // Tùy chọn để test cũ không phải khai báo. main.ts luôn truyền đủ.
   adminRepository?: AdminRepository;
   reportRepository?: ReportRepository;
+  projectRepository?: ProjectRepository;
   now?: () => Date;
 }
 
@@ -113,6 +116,17 @@ export function createApp(deps: AppDeps): Express {
         config: deps.authConfig,
         findAccount: deps.authRepository.findAccount,
         repository: deps.reportRepository,
+        ...(deps.now && { now: deps.now }),
+      }),
+    );
+  }
+  if (deps.projectRepository) {
+    app.use(
+      "/api/v1/projects",
+      createProjectRouter({
+        config: deps.authConfig,
+        findAccount: deps.authRepository.findAccount,
+        repository: deps.projectRepository,
         ...(deps.now && { now: deps.now }),
       }),
     );

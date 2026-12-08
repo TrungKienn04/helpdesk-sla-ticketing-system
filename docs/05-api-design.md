@@ -65,6 +65,7 @@ Ví dụ trả lỗi khi mã dự án không có trong phạm vi của Customer 
 | Endpoint                         | Ai được gọi                                | Đầu vào và kết quả                                                                                                                                                                                                                                                                                     |
 | -------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /sla-options?priority=HIGH` | Customer, Admin                            | `200` với `priority`, `defaults` và hai danh sách `options.firstResponseMinutes`, `options.resolutionMinutes`. Mỗi mục trong danh sách gồm `adjustmentPercent` và `targetMinutes`.                                                                                                                     |
+| `GET /projects/eligible-for-ticket` | Customer                                | Không có query. `200` với danh sách `{ id, code, name }` các dự án của chính Customer đang đủ điều kiện tạo ticket, dùng để chọn `projectCode`. `POST /tickets` vẫn kiểm lại quyền sở hữu và điều kiện. |
 | `POST /tickets`                  | Customer                                   | Body theo mẫu dưới đây. `201` với ticket ở `PENDING_REVIEW` và thông tin đề xuất đã lưu.                                                                                                                                                                                                               |
 | `GET /tickets`                   | Customer, Agent, Admin                     | `200` với danh sách đã lọc theo quyền. Hỗ trợ `page`, `pageSize`, `q` tìm theo tiêu đề, `intakeStatus`, `processingStatus`, `priority` đã xác nhận và `sort`. Giá trị sort hợp lệ là `createdAt:desc`, `createdAt:asc`, `updatedAt:desc`, `updatedAt:asc`. Mặc định mới tạo trước, dùng ID để phá hòa. |
 | `GET /tickets/{ticketId}`        | Customer sở hữu, Agent có quyền xem, Admin | `200` với chi tiết ticket và các phần được phép xem.                                                                                                                                                                                                                                                   |
@@ -529,6 +530,32 @@ Authorization: Bearer <accessToken>
 ```http
 GET /api/v1/sla-options?priority=HIGH
 Authorization: Bearer <accessToken>
+```
+
+#### 4a. `GET /projects/eligible-for-ticket`
+
+**Quyền** Customer. Agent và Admin nhận `403 FORBIDDEN`.
+
+| Thành phần  | Hợp đồng                                                                                                                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Path params | —                                                                                                                                                                                                                                                                         |
+| Query       | Không nhận tham số nào. Phạm vi lấy từ danh tính đã xác thực, `customerId` hay `page` đều bị từ chối `400 INVALID_REQUEST`.                                                                                                                                              |
+| Body        | Trống.                                                                                                                                                                                                                                                                    |
+| Thành công  | `200` với `List<{ id: string; code: string; name: string }>`, sắp xếp theo `code` tăng dần. Mỗi mục là dự án của chính Customer, đã bàn giao, có chính sách hỗ trợ đang hoạt động và còn hạn bảo hành theo đúng quy tắc của `POST /tickets`. `pagination` là `{ page: 1, pageSize: 100, total }`: trả tối đa 100 mục, `total` là số dự án đủ điều kiện. |
+| Lỗi chính   | 401 AUTH_REQUIRED hoặc INVALID_TOKEN, 403 FORBIDDEN, 400 INVALID_REQUEST.                                                                                                                                                                                                                  |
+
+Danh sách chỉ để gợi ý lựa chọn: không cấp quyền. `POST /tickets` vẫn gửi `projectCode` và kiểm quyền sở hữu cùng điều kiện hỗ trợ tại thời điểm tạo, nên dự án có thể hết đủ điều kiện giữa hai lần gọi (`422 PROJECT_NOT_ELIGIBLE`). Customer chưa có dự án đủ điều kiện nhận danh sách rỗng.
+
+```http
+GET /api/v1/projects/eligible-for-ticket
+Authorization: Bearer <accessToken>
+```
+
+```json
+{
+  "data": [{ "id": "10", "code": "PRJ-DEMO-001", "name": "Cổng đặt lịch" }],
+  "pagination": { "page": 1, "pageSize": 100, "total": 1 }
+}
 ```
 
 #### 5. `POST /tickets`
