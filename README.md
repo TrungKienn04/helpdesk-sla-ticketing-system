@@ -152,6 +152,8 @@ MVP dự kiến dùng đồng hồ 24/7. Cả hai SLA bắt đầu từ lúc Adm
 
 Với cả hai SLA, hoàn tất trước hoặc đúng hạn là `MET`. Khi đã quá hạn, kết quả là `BREACHED`. Hoàn tất trễ vẫn giữ `BREACHED` và ghi `completed_at` để phân biệt với trường hợp còn dang dở. Việc đóng ticket không thay đổi kết quả SLA.
 
+Backend tự ghi nhận SLA quá hạn bằng worker nền chạy cùng tiến trình API: quét ngay lúc khởi động rồi mỗi 30 giây, tối đa 500 chu kỳ mỗi lượt. Worker cập nhật chu kỳ và ghi event nhân viên trong cùng transaction; GET không ghi dữ liệu. Nếu backend tạm dừng, lần chạy sau sẽ quét bù. Báo cáo đọc trạng thái đã lưu nên có thể chậm hơn trạng thái hiệu lực tối đa khoảng một chu kỳ quét.
+
 ### Mốc mặc định theo Priority
 
 Mỗi Priority được hỗ trợ có một cặp mốc mặc định do công ty cấu hình. Backend tính các mức đề xuất từ mốc mặc định, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Giá trị dùng để tính SLA là số phút được Admin xác nhận và lưu trên ticket. Thay đổi chính sách về sau không tự đổi số phút của ticket đã chấp nhận.

@@ -5,6 +5,8 @@ import { createAdminRepository } from "./modules/admin/admin.repository.js";
 import { createAuthRepository } from "./modules/auth/auth.repository.js";
 import { createReportRepository } from "./modules/reports/report.repository.js";
 import { createSlaRepository } from "./modules/sla/sla.repository.js";
+import { createSlaBreachRepository } from "./modules/sla/sla-breach.repository.js";
+import { createSlaBreachWorker } from "./modules/sla/sla-breach-worker.js";
 import { createTicketRepository } from "./modules/tickets/ticket.repository.js";
 import { DbConfigError, createPrismaClient } from "./shared/db.js";
 
@@ -52,8 +54,10 @@ async function start(config: AppConfig): Promise<void> {
     adminRepository: createAdminRepository(prisma),
     reportRepository: createReportRepository(prisma),
   });
+  const slaBreachWorker = createSlaBreachWorker(createSlaBreachRepository(prisma));
   const server = app.listen(config.port, HOST, () => {
     console.log(`API đang nghe tại http://${HOST}:${config.port}`);
+    slaBreachWorker.start();
   });
 
   server.on("error", (error) => {
@@ -63,7 +67,9 @@ async function start(config: AppConfig): Promise<void> {
   });
 
   const shutdown = () => {
-    server.close(() => void prisma.$disconnect());
+    void slaBreachWorker.stop().finally(() => {
+      server.close(() => void prisma.$disconnect());
+    });
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);

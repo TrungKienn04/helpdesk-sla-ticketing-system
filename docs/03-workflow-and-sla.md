@@ -403,7 +403,11 @@ Hoàn tất trước hoặc đúng thời hạn là `MET`. Khi đã qua hạn m�
 
 - `due_at` là deadline. `breached_at` là thời điểm hệ thống lần đầu phát hiện và ghi nhận vi phạm. Giá trị đã ghi được giữ nguyên.
 - GET chỉ tính trạng thái SLA hiệu lực và không ghi dữ liệu.
-- Vi phạm được ghi tại thao tác đánh giá chu kỳ SLA tương ứng, trong cùng giao dịch: phản hồi công khai đủ điều kiện hoàn tất First Response (gồm lời nhắn khi chuyển sang chờ và tóm tắt khi resolve), chuyển sang `WAITING_FOR_CUSTOMER` (đánh giá Resolution trước khi mở khoảng pause) và resolve (hoàn tất Resolution).
+- Vi phạm được ghi trong cùng giao dịch với thao tác đánh giá SLA hoặc worker nền. Các thao tác nghiệp vụ tiếp tục đánh giá chu kỳ liên quan ngay trong giao dịch của chúng.
+- Worker chạy ngay khi backend khởi động rồi quét mỗi 30 giây, tối đa 500 chu kỳ mỗi lượt theo thứ tự deadline cũ nhất. Worker chỉ xử lý chu kỳ `ACTIVE`, chưa hoàn tất, chưa ghi vi phạm và có `due_at < thời điểm quét`; đúng hạn vẫn là `MET`.
+- Worker khóa ticket trước chu kỳ SLA, kiểm tra lại trạng thái hiện tại rồi cập nhật có điều kiện `ACTIVE → BREACHED` và ghi một event `SLA_BREACHED` có visibility `STAFF_ONLY` trong cùng transaction. `actor_user_id` để trống vì đây là tác vụ hệ thống. Không tạo thông báo cho Customer.
+- `breached_at` là thời điểm hệ thống lần đầu phát hiện và ghi nhận vi phạm; event có thời điểm ghi thực tế. Nếu backend ngừng hoạt động, lần quét đầu sau khi khởi động sẽ bù các chu kỳ đủ điều kiện. Nhiều instance có thể quét đồng thời: khóa hàng, cập nhật có điều kiện và transaction bảo đảm chỉ một instance ghi trạng thái cùng event.
+- GET chỉ tính trạng thái SLA hiệu lực và không ghi dữ liệu. Báo cáo đọc trạng thái đã lưu nên có thể trễ tối đa khoảng một chu kỳ quét khi backend đang hoạt động.
 - Resolution có khoảng pause hợp lệ đang mở không phát sinh vi phạm chỉ vì đã qua `due_at` cũ. Nếu đã vi phạm trước khi pause, giữ `BREACHED` và bằng chứng vi phạm.
 - Resume đóng khoảng pause, gia hạn `due_at` theo thời lượng đã chờ và giữ `breached_at` đã có.
 

@@ -924,6 +924,14 @@ Trong cùng một giao dịch:
 
 Khi lưu phản hồi công khai hợp lệ của Agent đang phụ trách, cập nhật chu kỳ First Response trong cùng giao dịch với tin nhắn. Khóa chu kỳ hoặc cập nhật có điều kiện chỉ khi `completed_at` còn trống. Lưu `qualifying_message_id`, `completed_at` và kết quả theo mục 6. Yêu cầu đến sau giữ nguyên phản hồi đầu tiên, kể cả khi phản hồi đó trễ hạn.
 
+### 8.12 Worker ghi nhận SLA quá hạn
+
+Worker chạy ngay khi backend khởi động và lặp lại mỗi 30 giây. Mỗi lượt xử lý tối đa 500 chu kỳ, theo `due_at` tăng dần. Worker chọn chu kỳ `ACTIVE`, chưa hoàn tất, chưa có `breached_at`, có `due_at < thời điểm quét` và ticket vẫn được chấp nhận ở trạng thái phù hợp. Chu kỳ Resolution đang `WAITING_FOR_CUSTOMER` không được chọn; First Response vẫn tiếp tục chạy khi ticket chờ Customer.
+
+Với từng chu kỳ, worker khóa dòng `tickets` trước rồi khóa `ticket_sla_cycles`, cùng thứ tự khóa với các thao tác xử lý ticket. Trong transaction, worker đọc lại trạng thái và deadline, cập nhật có điều kiện chu kỳ từ `ACTIVE` sang `BREACHED`, đặt `breached_at` bằng thời điểm phát hiện, rồi ghi một event `SLA_BREACHED` có visibility `STAFF_ONLY`, `actor_user_id = null`, cùng `due_at` trong metadata. Cập nhật chu kỳ và event cùng commit hoặc cùng rollback. Không tạo thông báo cho Customer.
+
+Quét lại an toàn khi nhiều instance chạy đồng thời hoặc tiến trình khởi động lại: chỉ transaction thắng cập nhật được chu kỳ và ghi event. Nếu một chu kỳ lỗi, transaction của chu kỳ đó rollback; worker tiếp tục các chu kỳ khác trong batch và thử lại chu kỳ lỗi ở lượt quét kế tiếp. GET có thể tính trạng thái hiệu lực mà không ghi, còn báo cáo dùng trạng thái đã lưu nên trễ tối đa khoảng một chu kỳ quét khi worker hoạt động.
+
 ---
 
 ## 9. Chỉ mục và tính duy nhất
