@@ -1,0 +1,274 @@
+@import "tailwindcss";
+@import "@fontsource/be-vietnam-pro/400.css";
+@import "@fontsource/be-vietnam-pro/500.css";
+@import "@fontsource/be-vietnam-pro/600.css";
+@import "@fontsource/be-vietnam-pro/700.css";
+/* Đặt trong layer base để utility (text-[18px]...) thắng cỡ chữ mặc định 24px của gói icon. */
+@import "material-symbols/outlined.css" layer(base);
+
+/* Dark mode theo class `dark` trên <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Token chuyển từ tailwind.config của mẫu UI (REACT-HANDOFF mục 2). Mỗi component khai báo đủ cặp light/dark. */
+@theme {
+  --color-brand: #3b82f6;
+  --color-light-surface: #ffffff;
+  --color-light-on-surface: #333333;
+  --color-light-surface-subtle: #f9fafb;
+  --color-light-on-surface-subtle: #333333;
+  --color-light-surface-secondary: #f3f4f6;
+  --color-light-on-surface-secondary: #6a707e;
+  --color-light-on-surface-muted: #6b7280;
+  --color-light-outline: #c9cfd8;
+  --color-light-accent: #0f766e;
+  --color-light-outline-input: #8492a8;
+  --color-light-outline-hover: #a9bde1;
+  --color-light-focus-ring: #3b82f6;
+  --color-light-primary: #2563eb;
+  --color-light-on-primary: #ffffff;
+  --color-light-primary-hover: #1d4ed8;
+  --color-light-link: #1d4ed8;
+  --color-light-selected: #e0f2fe;
+  --color-light-on-selected: #1e3a8a;
+  --color-light-danger: #dc2626;
+  --color-light-on-danger: #ffffff;
+  --color-light-status-neutral: #eff2f7;
+  --color-light-on-status-neutral: #475569;
+  --color-light-status-info: #eaf2ff;
+  --color-light-on-status-info: #1e4999;
+  --color-light-status-warning: #fff3d6;
+  --color-light-on-status-warning: #744600;
+  --color-light-status-success: #e7f6ed;
+  --color-light-on-status-success: #16603a;
+  --color-light-status-danger: #fdecee;
+  --color-light-on-status-danger: #9e2638;
+  --color-priority-high: #fdead9;
+  --color-light-priority-high: #fdead9;
+  --color-light-on-priority-high: #864214;
+  --color-light-warm-accent: #f8bb38;
+  --color-light-on-warm-accent: #333333;
+  --color-light-warm-surface: #fff9ed;
+  --color-light-warm-outline: #a77730;
+
+  --color-dark-surface: #1f1f1f;
+  --color-dark-on-surface: #e5e5e5;
+  --color-dark-surface-page: #171717;
+  --color-dark-on-surface-page: #e5e5e5;
+  --color-dark-surface-subtle: #232323;
+  --color-dark-on-surface-subtle: #e5e5e5;
+  --color-dark-surface-input: #202020;
+  --color-dark-surface-hover: #292929;
+  --color-dark-on-surface-muted: #a3a3a3;
+  --color-dark-outline: #4a4e56;
+  --color-dark-accent: #6ac5c1;
+  --color-dark-outline-input: #697586;
+  --color-dark-focus-ring: #82a6df;
+  --color-dark-primary: #315b99;
+  --color-dark-on-primary: #f4f7fc;
+  --color-dark-primary-hover: #3a66a6;
+  --color-dark-link: #afc9f3;
+  --color-dark-selected: #222c3d;
+  --color-dark-on-selected: #b9cdef;
+  --color-dark-danger: #8b3038;
+  --color-dark-on-danger: #fff1f2;
+  --color-dark-status-neutral: #292929;
+  --color-dark-on-status-neutral: #c6cad3;
+  --color-dark-status-info: #222c3d;
+  --color-dark-on-status-info: #b9cdef;
+  --color-dark-status-warning: #342c20;
+  --color-dark-on-status-warning: #dfc087;
+  --color-dark-status-success: #24332b;
+  --color-dark-on-status-success: #a9d5bc;
+  --color-dark-status-danger: #3a282d;
+  --color-dark-on-status-danger: #f0b1be;
+  --color-dark-priority-high: #3b2d25;
+  --color-dark-on-priority-high: #e2af86;
+  --color-dark-warm-accent: #d6ad62;
+  --color-dark-on-warm-accent: #171717;
+  --color-dark-warm-surface: #29241c;
+  --color-dark-warm-outline: #9b7a46;
+  --color-dark-on-warm-surface: #dfc087;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 12px;
+  --spacing-gutter-lg: 16px;
+  --spacing-gutter-xl: 24px;
+  --spacing-section: 32px;
+  --spacing-page-margin: 24px;
+  --spacing-page-margin-mobile: 16px;
+
+  --font-title: "Be Vietnam Pro", sans-serif;
+  --font-sla: "Be Vietnam Pro", sans-serif;
+  --font-body: "Be Vietnam Pro", sans-serif;
+  --font-label: "Be Vietnam Pro", sans-serif;
+  --font-button: "Be Vietnam Pro", sans-serif;
+  --font-badge: "Be Vietnam Pro", sans-serif;
+  --font-caption: "Be Vietnam Pro", sans-serif;
+
+  --text-page-title: 24px;
+  --text-page-title--line-height: 32px;
+  --text-page-title--font-weight: 600;
+  --text-page-title-mobile: 20px;
+  --text-page-title-mobile--line-height: 28px;
+  --text-page-title-mobile--font-weight: 600;
+  --text-ticket-title: 22px;
+  --text-ticket-title--line-height: 30px;
+  --text-ticket-title--font-weight: 600;
+  --text-panel-title: 18px;
+  --text-panel-title--line-height: 24px;
+  --text-panel-title--font-weight: 600;
+  --text-sla-value: 16px;
+  --text-sla-value--line-height: 24px;
+  --text-sla-value--font-weight: 600;
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 24px;
+  --text-body-lg--font-weight: 400;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 20px;
+  --text-body-md--font-weight: 400;
+  --text-label-md: 14px;
+  --text-label-md--line-height: 20px;
+  --text-label-md--font-weight: 500;
+  --text-button-primary: 14px;
+  --text-button-primary--line-height: 20px;
+  --text-button-primary--font-weight: 600;
+  --text-badge: 13px;
+  --text-badge--line-height: 18px;
+  --text-badge--font-weight: 500;
+  --text-caption: 12px;
+  --text-caption--line-height: 18px;
+  --text-caption--font-weight: 400;
+}
+
+@utility duration-state-change {
+  transition-duration: 120ms;
+}
+@utility duration-surface-enter {
+  transition-duration: 180ms;
+}
+@utility duration-surface-exit {
+  transition-duration: 120ms;
+}
+
+/* Biểu tượng Material Symbols: ô vuông 1em, không tràn. */
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+/* Quy tắc input theo mẫu: viền vàng cam khi focus, viền đỏ khi lỗi (giữ cả khi đang focus), không quầng sáng. */
+input:not([type="checkbox"]):not([type="radio"]):hover:not(:disabled):not([readonly]),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled):not([readonly]) {
+  border-color: #6b7280;
+}
+input:not([type="checkbox"]):not([type="radio"]):focus:not(:disabled):not([readonly]),
+select:focus:not(:disabled),
+textarea:focus:not(:disabled):not([readonly]) {
+  border-color: #a77730 !important;
+  box-shadow: inset 0 0 0 1px #a77730 !important;
+  outline: none !important;
+}
+.dark input:not([type="checkbox"]):not([type="radio"]):focus:not(:disabled):not([readonly]),
+.dark select:focus:not(:disabled),
+.dark textarea:focus:not(:disabled):not([readonly]) {
+  border-color: #b08b56 !important;
+  box-shadow: inset 0 0 0 1px #b08b56 !important;
+}
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: #cf222e !important;
+}
+input:not([type="checkbox"]):not([type="radio"])[aria-invalid="true"]:focus:not(:disabled):not([readonly]),
+select[aria-invalid="true"]:focus:not(:disabled),
+textarea[aria-invalid="true"]:focus:not(:disabled):not([readonly]),
+.dark input:not([type="checkbox"]):not([type="radio"])[aria-invalid="true"]:focus:not(:disabled):not([readonly]),
+.dark select[aria-invalid="true"]:focus:not(:disabled),
+.dark textarea[aria-invalid="true"]:focus:not(:disabled):not([readonly]) {
+  border-color: #cf222e !important;
+  box-shadow: inset 0 0 0 1px #cf222e !important;
+  outline: none !important;
+}
+
+/* Nút vô hiệu hóa đọc được là không dùng được ở cả hai theme. */
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Thứ bậc tiêu đề: h1 đậm hơn tiêu đề nhóm. */
+h1 {
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+
+/* Select native: một mũi tên duy nhất, chừa chỗ để chữ không chạy dưới mũi tên (mẫu dùng @tailwindcss/forms + quy tắc này). */
+select:not([multiple]) {
+  appearance: none;
+  padding-right: 36px !important;
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+  background-position: right 10px center;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.dark select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%23A3A3A3' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+}
+
+/* Radio theo mẫu (@tailwindcss/forms): vòng 16px, chọn = nền màu chủ đạo + chấm trắng. Vẫn là input[type=radio] native
+   (ngữ nghĩa, phím mũi tên, Space, disabled giữ nguyên); chỉ đổi giao diện. Focus nhìn thấy bằng vòng focus của hệ thống. */
+input[type="radio"] {
+  appearance: none;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid #6b7280;
+  border-radius: 9999px;
+  background-color: #fff;
+  color: var(--color-light-primary);
+  cursor: pointer;
+}
+input[type="radio"]:checked {
+  border-color: transparent;
+  background-color: currentColor;
+  background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3e%3ccircle cx='8' cy='8' r='3'/%3e%3c/svg%3e");
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+input[type="radio"]:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--color-light-surface), 0 0 0 4px var(--color-light-focus-ring);
+}
+input[type="radio"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+/* Dark theo mẫu: vòng chưa chọn giữ nền trắng viền xám như @tailwindcss/forms; chỉ màu và chấm của trạng thái chọn đổi. */
+.dark input[type="radio"] {
+  color: var(--color-dark-link);
+}
+.dark input[type="radio"]:checked {
+  border-color: transparent;
+  background-color: currentColor;
+  background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='%23202020' xmlns='http://www.w3.org/2000/svg'%3e%3ccircle cx='8' cy='8' r='3'/%3e%3c/svg%3e");
+}
+.dark input[type="radio"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-dark-surface), 0 0 0 4px var(--color-dark-focus-ring);
+}
