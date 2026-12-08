@@ -33,6 +33,16 @@ describe("summarizeSla", () => {
     expect(summarizeSla({ ...base, status: "BREACHED", completedAt: "2026-12-05T10:30:00.000Z", breachedAt: "2026-12-05T10:00:00.000Z" }, 0)).toEqual({ headline: "Completed late: 1 hr 30 min / 1 hr", tone: "late" });
     expect(summarizeSla({ ...base, status: "BREACHED", breachedAt: "2026-12-05T10:00:00.000Z" }, at("2026-12-05T11:00:00.000Z"))).toEqual({ headline: "Overdue by 1 hr (1 hr target)", tone: "late" });
   });
+  it("BREACHED với breachedAt null (BE tính khi đọc, worker chưa lưu): vẫn Overdue theo status, không suy từ breachedAt", () => {
+    expect(summarizeSla({ ...base, status: "BREACHED", breachedAt: null }, at("2026-12-05T11:00:00.000Z"))).toEqual({ headline: "Overdue by 1 hr (1 hr target)", tone: "late" });
+    expect(summarizeSla({ ...base, status: "BREACHED", breachedAt: null, completedAt: "2026-12-05T10:30:00.000Z" }, 0).headline).toBe("Completed late: 1 hr 30 min / 1 hr");
+  });
+  it("status ACTIVE nhưng breachedAt có giá trị: không đổi thành BREACHED (status do server quyết định)", () => {
+    expect(summarizeSla({ ...base, status: "ACTIVE", breachedAt: "2026-12-05T10:00:00.000Z" }, at("2026-12-05T09:30:00.000Z")).tone).toBe("ok");
+  });
+  it("PAUSED quá dueAt vẫn là Paused, không chuyển Overdue", () => {
+    expect(summarizeSla({ ...base, status: "PAUSED", breachedAt: null }, at("2026-12-06T00:00:00.000Z")).headline).toMatch(/^Paused/);
+  });
   it("PAUSED không đếm ngược; CANCELLED", () => {
     expect(summarizeSla({ ...base, status: "PAUSED" }, at("2030-01-01T00:00:00.000Z")).headline).toMatch(/^Paused/);
     expect(summarizeSla({ ...base, status: "CANCELLED" }, 0).headline).toBe("Cancelled");
