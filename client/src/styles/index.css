@@ -272,3 +272,30 @@ input[type="radio"]:disabled {
 .dark input[type="radio"]:focus-visible {
   box-shadow: 0 0 0 2px var(--color-dark-surface), 0 0 0 4px var(--color-dark-focus-ring);
 }
+
+/* Màu biểu đồ báo cáo (Overview & reports, My report). Một nguồn duy nhất cho lát donut, marker chú giải và thanh tỷ lệ.
+   Bảng riêng cho biểu đồ: mỗi trạng thái một sắc độ khác hẳn, đủ tương phản (≥ 3:1) với nền thẻ sáng (#ffffff) và tối (#1f1f1f).
+   Review: vàng cam (Pending) / xanh teal (Accepted) / hồng (Rejected). Processing: hồng (Open) / xanh dương / vàng cam / xanh lá / xanh slate (Closed).
+   Hex là giá trị hiện dùng theo mô tả màu của yêu cầu, chưa đối chiếu với ảnh mẫu. Dark dùng biến thể sáng hơn, cùng sắc thái. */
+:root {
+  --chart-pending: #c27c00;
+  --chart-accepted: #0f8f7e;
+  --chart-rejected: #db2777;
+  --chart-open: #c2338a;
+  --chart-in-progress: #2563eb;
+  --chart-waiting: #c27c00;
+  --chart-resolved: #1e9e57;
+  --chart-closed: #64748b;
+  --chart-gap: #ffffff;
+}
+.dark {
+  --chart-pending: #fbbf24;
+  --chart-accepted: #2dd4bf;
+  --chart-rejected: #fb7185;
+  --chart-open: #f472b6;
+  --chart-in-progress: #60a5fa;
+  --chart-waiting: #fbbf24;
+  --chart-resolved: #4ade80;
+  --chart-closed: #94a3b8;
+  --chart-gap: #1f1f1f;
+}
