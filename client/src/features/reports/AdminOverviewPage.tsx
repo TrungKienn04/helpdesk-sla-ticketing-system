@@ -1,22 +1,12 @@
 import type { IntakeStatus, ProcessingStatus } from "../../api/types";
 import { INTAKE_LABEL, PROCESSING_LABEL } from "../../lib/labels";
 import { LoadingBlock } from "../../ui/states";
-import { BarList, CARD, DonutChart, ErrorBanner, INK, MUTED, SlaCard, Tile, type ChartItem, type Tone, useReports } from "./parts";
+import { BarList, CARD, DonutChart, ErrorBanner, INK, MUTED, SlaCard, Tile, INTAKE_TONE, PROCESSING_TONE, type ChartItem, useReports } from "./parts";
 
 // Bố cục theo frame admin_overview_reports (UI_UX_FINAL_14): 4 ô tổng, Review status (donut), Processing status (danh sách có thanh), hai thẻ SLA.
 // Dữ liệu: GET /reports/tickets và /reports/sla (Admin: toàn workspace). Đích link là danh sách Admin với bộ lọc backend hỗ trợ (intakeStatus, processingStatus).
-const INTAKE_ROWS: { key: IntakeStatus; tone: Tone }[] = [
-  { key: "PENDING_REVIEW", tone: "warning" },
-  { key: "ACCEPTED", tone: "success" },
-  { key: "REJECTED", tone: "danger" },
-];
-const PROCESSING_ROWS: { key: ProcessingStatus; tone: Tone }[] = [
-  { key: "OPEN", tone: "open" },
-  { key: "IN_PROGRESS", tone: "info" },
-  { key: "WAITING_FOR_CUSTOMER", tone: "warning" },
-  { key: "RESOLVED", tone: "success" },
-  { key: "CLOSED", tone: "neutral" },
-];
+const INTAKE_ORDER: IntakeStatus[] = ["PENDING_REVIEW", "ACCEPTED", "REJECTED"];
+const PROCESSING_ORDER: ProcessingStatus[] = ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER", "RESOLVED", "CLOSED"];
 const intakeHref = (status: IntakeStatus) => (status === "PENDING_REVIEW" ? "/admin/review" : `/admin/tickets?intakeStatus=${status}`);
 const processingHref = (status: ProcessingStatus) => `/admin/tickets?processingStatus=${status}`;
 
@@ -33,8 +23,8 @@ export function AdminOverviewPage() {
     const byIntake = report.byIntakeStatus;
     const byProcessing = report.byProcessingStatus;
     const accepted = byIntake.ACCEPTED;
-    const intakeItems: ChartItem[] = INTAKE_ROWS.map((row) => ({ key: row.key, label: INTAKE_LABEL[row.key], value: byIntake[row.key], tone: row.tone, to: intakeHref(row.key) }));
-    const processingItems: ChartItem[] = PROCESSING_ROWS.map((row) => ({ key: row.key, label: PROCESSING_LABEL[row.key], value: byProcessing[row.key], tone: row.tone, to: processingHref(row.key) }));
+    const intakeItems: ChartItem[] = INTAKE_ORDER.map((key) => ({ key, label: INTAKE_LABEL[key], value: byIntake[key], tone: INTAKE_TONE[key], to: intakeHref(key) }));
+    const processingItems: ChartItem[] = PROCESSING_ORDER.map((key) => ({ key, label: PROCESSING_LABEL[key], value: byProcessing[key], tone: PROCESSING_TONE[key], to: processingHref(key) }));
     body = (
       <div className="flex flex-col gap-gutter-lg">
         <section aria-label="Totals" className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-md">

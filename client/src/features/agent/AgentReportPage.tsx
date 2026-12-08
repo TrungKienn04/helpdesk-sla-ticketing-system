@@ -3,16 +3,10 @@ import { Link } from "react-router";
 import type { ProcessingStatus } from "../../api/types";
 import { PROCESSING_LABEL } from "../../lib/labels";
 import { LoadingBlock } from "../../ui/states";
-import { CARD, DonutChart, ErrorBanner, INK, MUTED, SlaCard, Tile, type ChartItem, type Tone, useReports } from "../reports/parts";
+import { CARD, DonutChart, ErrorBanner, INK, MUTED, SlaCard, Tile, PROCESSING_TONE, type ChartItem, useReports } from "../reports/parts";
 
 // Bố cục theo frame agent_my_report (UI_UX_FINAL_14): 4 ô tổng, Processing status (donut), hai thẻ SLA.
-const PROCESSING_ROWS: { key: ProcessingStatus; tone: Tone }[] = [
-  { key: "OPEN", tone: "open" },
-  { key: "IN_PROGRESS", tone: "info" },
-  { key: "WAITING_FOR_CUSTOMER", tone: "warning" },
-  { key: "RESOLVED", tone: "success" },
-  { key: "CLOSED", tone: "neutral" },
-];
+const PROCESSING_ORDER: ProcessingStatus[] = ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER", "RESOLVED", "CLOSED"];
 
 // Đích là Work queue với đúng bộ lọc backend hỗ trợ: `relation=ASSIGNED_TO_ME` (đúng phạm vi của báo cáo) và, nếu có, `processing`.
 const queueHref = (status?: ProcessingStatus) => `/agent/queue?${status ? `processing=${status}&` : ""}relation=ASSIGNED_TO_ME`;
@@ -30,7 +24,7 @@ export function AgentReportPage() {
     const report = tickets.data!;
     const byStatus = report.byProcessingStatus;
     const accepted = report.byIntakeStatus.ACCEPTED;
-    const items: ChartItem[] = PROCESSING_ROWS.map((row) => ({ key: row.key, label: PROCESSING_LABEL[row.key], value: byStatus[row.key], tone: row.tone, to: queueHref(row.key) }));
+    const items: ChartItem[] = PROCESSING_ORDER.map((key) => ({ key, label: PROCESSING_LABEL[key], value: byStatus[key], tone: PROCESSING_TONE[key], to: queueHref(key) }));
     body = (
       <div className="flex flex-col gap-gutter-lg">
         <section aria-label="Totals" className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-md">
