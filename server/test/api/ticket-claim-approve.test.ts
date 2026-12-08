@@ -177,6 +177,21 @@ const repository: TicketRepository = {
   async findTicketClaimPage() {
     throw new Error("Approve claim không được liệt kê claim của ticket.");
   },
+  async inProcessingTransaction() {
+    throw new Error("Test này không được xử lý ticket.");
+  },
+  async findMessagePage() {
+    throw new Error("Test này không được đọc tin nhắn.");
+  },
+  async findEventPage() {
+    throw new Error("Test này không được đọc sự kiện.");
+  },
+  async findNotificationPage() {
+    throw new Error("Test này không được đọc thông báo.");
+  },
+  async markNotificationRead() {
+    throw new Error("Test này không được đánh dấu đã đọc thông báo.");
+  },
   async inClaimDecisionTransaction(run) {
     log.push("begin");
     // Ghi tạm: chỉ áp vào trạng thái chung khi giao dịch commit, bỏ khi rollback.

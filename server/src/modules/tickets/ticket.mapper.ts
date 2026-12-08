@@ -1,5 +1,7 @@
 import type { Priority, SlaTargets } from "../sla/sla-options.js";
+import type { Role } from "../../shared/auth/authenticate.js";
 import { type TicketRelation, relationOf } from "./ticket-access.js";
+import type { EventRecord, MessageRecord, NotificationRecord } from "./ticket.repository.js";
 
 export type IntakeStatus = "PENDING_REVIEW" | "ACCEPTED" | "REJECTED";
 export type ProcessingStatus = "OPEN" | "IN_PROGRESS" | "WAITING_FOR_CUSTOMER" | "RESOLVED" | "CLOSED";
@@ -213,5 +215,158 @@ export function toAdminTicketDetail(record: TicketRecord): AdminTicketDetail {
     requesterId: record.requesterId,
     assignedAgentId: record.assignedAgentId,
     review: { ...detail.review, reviewedByUserId: record.review.reviewedByUserId },
+  };
+}
+
+// docs/05 mục 10: SlaCycle trong TransitionResult. `pausedAt` chỉ có khi chu kỳ đang PAUSED.
+export interface ProcessingSlaCycleRecord extends SlaCycleRecord {
+  // Thời điểm bắt đầu khoảng tạm dừng đang mở; null khi không có khoảng đang mở.
+  pausedAt: Date | null;
+}
+
+export interface TransitionResultRecord {
+  ticketId: string;
+  processingStatus: ProcessingStatus;
+  occurredAt: Date;
+  messageId?: string;
+  sla?: ProcessingSlaCycleRecord[];
+}
+
+export interface SlaCycleView {
+  type: SlaType;
+  status: SlaStatus;
+  targetMinutes: number;
+  startedAt: string;
+  dueAt: string;
+  completedAt: string | null;
+  breachedAt: string | null;
+  pausedAt?: string;
+}
+
+export interface TransitionResult {
+  ticketId: string;
+  processingStatus: ProcessingStatus;
+  occurredAt: string;
+  messageId?: string;
+  sla?: SlaCycleView[];
+}
+
+// Chọn trường theo danh sách cho phép. `pausedAt` chỉ xuất hiện khi chu kỳ đang PAUSED và có khoảng tạm dừng mở.
+export function toSlaCycleView(cycle: ProcessingSlaCycleRecord): SlaCycleView {
+  return {
+    type: cycle.slaType,
+    status: cycle.status,
+    targetMinutes: cycle.targetMinutes,
+    startedAt: iso(cycle.startedAt),
+    dueAt: iso(cycle.dueAt),
+    completedAt: isoOrNull(cycle.completedAt),
+    breachedAt: isoOrNull(cycle.breachedAt),
+    ...(cycle.status === "PAUSED" && cycle.pausedAt !== null && { pausedAt: iso(cycle.pausedAt) }),
+  };
+}
+
+export function toTransitionResult(record: TransitionResultRecord): TransitionResult {
+  return {
+    ticketId: record.ticketId,
+    processingStatus: record.processingStatus,
+    occurredAt: iso(record.occurredAt),
+    ...(record.messageId !== undefined && { messageId: record.messageId }),
+    ...(record.sla !== undefined && { sla: record.sla.map(toSlaCycleView) }),
+  };
+}
+
+// docs/05 mục 10: Message. Customer không bao giờ nhận INTERNAL: nếu repository trả nhầm thì là lỗi hệ thống,
+// không trả dữ liệu mà ném lỗi để error handler trả 500 đã lọc.
+export interface MessageView {
+  id: string;
+  ticketId: string;
+  body: string;
+  visibility: MessageRecord["visibility"];
+  createdAt: string;
+  author: { fullName: string; role: Role };
+}
+
+export function toMessageView(record: MessageRecord, viewerRole: Role): MessageView {
+  if (viewerRole === "CUSTOMER" && record.visibility !== "PUBLIC") {
+    throw new Error("Tin nhắn nội bộ không được phép trả cho Customer.");
+  }
+  return {
+    id: record.id,
+    ticketId: record.ticketId,
+    body: record.body,
+    visibility: record.visibility,
+    createdAt: iso(record.createdAt),
+    author: { fullName: record.author.fullName, role: record.author.role },
+  };
+}
+
+export interface TicketEventView {
+  id: string;
+  eventType: string;
+  createdAt: string;
+  relatedMessageId?: string;
+  beforeStatus?: ProcessingStatus;
+  afterStatus?: ProcessingStatus;
+}
+
+// docs/04 mục 4.10, bảng mức hiển thị theo loại sự kiện. Chọn trường theo danh sách cho phép; không trả
+// before_data, after_data, metadata hay actor_user_id thô.
+const EVENTS_WITH_STATUS: ReadonlySet<string> = new Set(["INTAKE_ACCEPTED", "INTAKE_ADJUSTED", "TICKET_CLOSED"]);
+const EVENTS_WITH_STATUS_AND_MESSAGE: ReadonlySet<string> = new Set([
+  "STATUS_CHANGED",
+  "PUBLIC_REPLY_ADDED",
+  "TICKET_RESOLVED",
+]);
+const PROCESSING_STATUSES: readonly string[] = ["OPEN", "IN_PROGRESS", "WAITING_FOR_CUSTOMER", "RESOLVED", "CLOSED"];
+
+function processingStatusOf(data: unknown): ProcessingStatus | undefined {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
+  const value = (data as Record<string, unknown>).processingStatus;
+  return typeof value === "string" && PROCESSING_STATUSES.includes(value) ? (value as ProcessingStatus) : undefined;
+}
+
+export function toEventView(record: EventRecord, viewerRole: Role): TicketEventView {
+  // Phòng thủ nhiều lớp: repository đã lọc trong truy vấn. Nếu sự kiện STAFF_ONLY tới được Customer thì là lỗi hệ thống.
+  if (viewerRole === "CUSTOMER" && record.visibility !== "CUSTOMER_VISIBLE") {
+    throw new Error("Sự kiện chỉ dành cho nhân viên không được phép trả cho Customer.");
+  }
+  const view: TicketEventView = { id: record.id, eventType: record.eventType, createdAt: iso(record.createdAt) };
+
+  const withMessage =
+    EVENTS_WITH_STATUS_AND_MESSAGE.has(record.eventType) ||
+    // Ghi chú nội bộ chỉ tới được nhân viên (đã chặn ở trên); nhân viên được biết tin nhắn liên quan.
+    record.eventType === "INTERNAL_NOTE_ADDED";
+  if (EVENTS_WITH_STATUS.has(record.eventType) || EVENTS_WITH_STATUS_AND_MESSAGE.has(record.eventType)) {
+    const beforeStatus = processingStatusOf(record.beforeData);
+    const afterStatus = processingStatusOf(record.afterData);
+    if (beforeStatus) view.beforeStatus = beforeStatus;
+    if (afterStatus) view.afterStatus = afterStatus;
+  }
+  // relatedMessageId chỉ trả khi người xem được đọc chính tin nhắn đó: Customer chỉ đọc PUBLIC.
+  const messageReadable = viewerRole !== "CUSTOMER" || record.relatedMessageVisibility === "PUBLIC";
+  if (withMessage && record.relatedMessageId !== null && messageReadable) view.relatedMessageId = record.relatedMessageId;
+  return view;
+}
+
+export interface NotificationView {
+  id: string;
+  eventType: string;
+  title: string;
+  body: string;
+  ticketId: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+// Chọn đúng bảy trường theo docs/05 mục 10. payload là dữ liệu nội bộ, không bao giờ trả.
+export function toNotificationView(record: NotificationRecord): NotificationView {
+  return {
+    id: record.id,
+    eventType: record.eventType,
+    title: record.title,
+    body: record.body,
+    ticketId: record.ticketId,
+    readAt: isoOrNull(record.readAt),
+    createdAt: iso(record.createdAt),
   };
 }

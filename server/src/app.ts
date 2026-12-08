@@ -7,6 +7,8 @@ import { healthRouter } from "./modules/health/health.routes.js";
 import type { SlaRepository } from "./modules/sla/sla.repository.js";
 import { createSlaRouter } from "./modules/sla/sla.routes.js";
 import type { TicketRepository } from "./modules/tickets/ticket.repository.js";
+import { createConversationRouter } from "./modules/tickets/conversation.routes.js";
+import { createNotificationRouter } from "./modules/tickets/notification.routes.js";
 import { createMeRouter, createTicketRouter } from "./modules/tickets/ticket.routes.js";
 import { errorHandler, notFoundHandler } from "./shared/error-handler.js";
 import { assignRequestId } from "./shared/request-id.js";
@@ -53,6 +55,24 @@ export function createApp(deps: AppDeps): Express {
   app.use(
     "/api/v1/tickets",
     createTicketRouter({
+      config: deps.authConfig,
+      findAccount: deps.authRepository.findAccount,
+      repository: deps.ticketRepository,
+      ...(deps.now && { now: deps.now }),
+    }),
+  );
+  app.use(
+    "/api/v1/tickets",
+    createConversationRouter({
+      config: deps.authConfig,
+      findAccount: deps.authRepository.findAccount,
+      repository: deps.ticketRepository,
+      ...(deps.now && { now: deps.now }),
+    }),
+  );
+  app.use(
+    "/api/v1/notifications",
+    createNotificationRouter({
       config: deps.authConfig,
       findAccount: deps.authRepository.findAccount,
       repository: deps.ticketRepository,

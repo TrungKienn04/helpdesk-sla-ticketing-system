@@ -7,6 +7,7 @@ import {
   toAgentTicketSummary,
   toTicketDetail,
   toTicketSummary,
+  toTransitionResult,
 } from "./ticket.mapper.js";
 import type { ClaimListQuery, ClaimRecord, TicketClaimListQuery, TicketListQuery } from "./ticket.repository.js";
 import type { AcceptTicketInput, AssignTicketInput, CreateTicketInput, TicketService } from "./ticket.service.js";
@@ -135,5 +136,58 @@ export function createTicketController(service: TicketService) {
     });
   };
 
-  return { create, get, list, reject, accept, assign, requestClaim, listMyClaims, listTicketClaims, rejectClaim, approveClaim };
+  // docs/05 #16, #18: body trống, Agent lấy từ danh tính đã xác thực.
+  const start: RequestHandler = async (_req, res) => {
+    const { ticketId } = res.locals.params as { ticketId: string };
+    const result = await service.startTicket(getAuth(res), ticketId);
+    res.status(200).json({ data: toTransitionResult(result) });
+  };
+
+  // docs/05 #17. Body đã qua validateBody: strict, lời nhắn đã trim và có từ 1 đến 4000 code point.
+  const waitForCustomer: RequestHandler = async (req, res) => {
+    const { ticketId } = res.locals.params as { ticketId: string };
+    const { message } = req.body as { message: string };
+    const result = await service.waitForCustomer(getAuth(res), ticketId, message);
+    res.status(200).json({ data: toTransitionResult(result) });
+  };
+
+  // docs/05 #20: body trống, chỉ Admin.
+  const close: RequestHandler = async (_req, res) => {
+    const { ticketId } = res.locals.params as { ticketId: string };
+    const result = await service.closeTicket(getAuth(res), ticketId);
+    res.status(200).json({ data: toTransitionResult(result) });
+  };
+
+  const resume: RequestHandler = async (_req, res) => {
+    const { ticketId } = res.locals.params as { ticketId: string };
+    const result = await service.resumeTicket(getAuth(res), ticketId);
+    res.status(200).json({ data: toTransitionResult(result) });
+  };
+
+  // docs/05 #19. Body đã qua validateBody: strict, tóm tắt đã trim và có từ 1 đến 4000 code point.
+  const resolve: RequestHandler = async (req, res) => {
+    const { ticketId } = res.locals.params as { ticketId: string };
+    const { summary } = req.body as { summary: string };
+    const result = await service.resolveTicket(getAuth(res), ticketId, summary);
+    res.status(200).json({ data: toTransitionResult(result) });
+  };
+
+  return {
+    create,
+    get,
+    list,
+    reject,
+    accept,
+    assign,
+    requestClaim,
+    listMyClaims,
+    listTicketClaims,
+    rejectClaim,
+    approveClaim,
+    start,
+    waitForCustomer,
+    close,
+    resume,
+    resolve,
+  };
 }

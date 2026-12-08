@@ -4,16 +4,21 @@ import {
   type SlaDecisionChoice,
   buildAcceptanceMessages,
   checkAdjustmentReason,
+  MAX_DUE_AT,
   computeDueAt,
   decideTargets,
 } from "../sla/sla-decision.js";
 import { type Priority, isAllowedTarget } from "../sla/sla-options.js";
 import { isClaimable, relationOf } from "./ticket-access.js";
-import type { TicketRecord } from "./ticket.mapper.js";
+import type { ProcessingStatus, SlaStatus, TicketRecord, TransitionResultRecord } from "./ticket.mapper.js";
 import type {
   ClaimListQuery,
   ClaimPage,
   ClaimRecord,
+  LockedProcessingTicket,
+  LockedSlaCycle,
+  ProcessingEventInput,
+  ProcessingOps,
   TicketDetailScope,
   TicketListQuery,
   TicketClaimListQuery,
@@ -81,6 +86,16 @@ export interface TicketService {
   // có assignee (409 ALREADY_ASSIGNED) → claim còn PENDING và ticket ACCEPTED/OPEN (409 STATE_CONFLICT) → khóa Agent,
   // phải là Agent ACTIVE (422 INVALID_AGENT, rollback, claim giữ PENDING) → ghi. Mọi lỗi kiểm tra xảy ra trước lần ghi đầu.
   approveClaim(auth: AuthContext, ticketId: string, claimId: string): Promise<ClaimApproval>;
+  // Chỉ Agent đang phụ trách (docs/04 mục 8.7 đến 8.9, docs/05 #16, #18, #19). Phạm vi đọc kiểm trước giao dịch: ngoài
+  // phạm vi → 404. Trong giao dịch: khóa ticket (404) → khóa Agent → Agent không ACTIVE hoặc không phải assignee (403)
+  // → trạng thái sai (409 STATE_CONFLICT) → ghi. Mọi lỗi kiểm tra xảy ra trước lần ghi đầu.
+  startTicket(auth: AuthContext, ticketId: string): Promise<TransitionResultRecord>;
+  resumeTicket(auth: AuthContext, ticketId: string): Promise<TransitionResultRecord>;
+  // Chỉ Admin (docs/04 mục 8.10, docs/05 #20). Khóa ticket (404) → phải RESOLVED và đã có tóm tắt công khai (409) → ghi.
+  closeTicket(auth: AuthContext, ticketId: string): Promise<TransitionResultRecord>;
+  // Lời nhắn công khai bắt buộc (docs/04 mục 8.7). Là phản hồi đầu tiên nếu First Response chưa hoàn tất.
+  waitForCustomer(auth: AuthContext, ticketId: string, message: string): Promise<TransitionResultRecord>;
+  resolveTicket(auth: AuthContext, ticketId: string, summary: string): Promise<TransitionResultRecord>;
 }
 
 // docs/05 mục 10: ClaimApproval. reviewedAt của claim và assignedAt của phân công là cùng một mốc.
@@ -131,7 +146,86 @@ export interface AcceptTicketInput {
   adjustmentReason?: string;
 }
 
-const notFound = () => new AppError(404, "NOT_FOUND", "Không tìm thấy ticket.");
+export const notFound = () => new AppError(404, "NOT_FOUND", "Không tìm thấy ticket.");
+export const forbidden = () => new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+export const wrongState = () => new AppError(409, "STATE_CONFLICT", "Ticket không ở trạng thái cho phép thao tác này.");
+
+export interface CompletionEvaluation {
+  status: "MET" | "BREACHED";
+  // true khi đây là lần đầu ghi nhận vi phạm: chỉ khi đó mới ghi breached_at và sự kiện SLA_BREACHED.
+  newlyBreached: boolean;
+}
+
+// docs/03 mục 8.8. Hoàn tất trước hoặc đúng hạn là MET. Qua hạn là BREACHED. Đã có bằng chứng vi phạm thì giữ nguyên:
+// breached_at không bao giờ bị ghi đè. Mốc vi phạm mới là thời điểm đánh giá của thao tác, không phải due_at.
+export function evaluateCompletion(
+  cycle: Pick<LockedSlaCycle, "status" | "dueAt" | "breachedAt">,
+  at: Date,
+): CompletionEvaluation {
+  if (cycle.breachedAt !== null) return { status: "BREACHED", newlyBreached: false };
+  if (cycle.status === "BREACHED" || at.getTime() > cycle.dueAt.getTime()) {
+    return { status: "BREACHED", newlyBreached: true };
+  }
+  return { status: "MET", newlyBreached: false };
+}
+
+// docs/04 mục 8.11: phản hồi công khai đủ điều kiện của Agent đang phụ trách hoàn tất First Response đúng một lần.
+// Đã hoàn tất thì giữ nguyên thời điểm và tin nhắn đáp ứng. Trả chu kỳ khi lần này ghi nhận vi phạm mới (để ghi SLA_BREACHED).
+export async function completeFirstResponse(
+  ops: ProcessingOps,
+  cycle: LockedSlaCycle,
+  messageId: string,
+  at: Date,
+): Promise<LockedSlaCycle | null> {
+  if (cycle.completedAt !== null || (cycle.status !== "ACTIVE" && cycle.status !== "BREACHED")) return null;
+  const result = evaluateCompletion(cycle, at);
+  const updated = await ops.updateCycle({
+    cycleId: cycle.id,
+    from: ["ACTIVE", "BREACHED"],
+    requireIncomplete: true,
+    status: result.status,
+    completedAt: at,
+    ...(result.newlyBreached && { breachedAt: at }),
+    qualifyingMessageId: messageId,
+    at,
+  });
+  if (!updated) throw wrongState();
+  return result.newlyBreached ? cycle : null;
+}
+
+// Thông báo cho Customer khi Agent cần bổ sung thông tin (docs/03 mục 9). Không chép lời nhắn của Agent.
+export const INFO_REQUESTED_EVENT_TYPE = "INFO_REQUESTED";
+
+// Thông báo hoàn tất cho Customer khi Admin đóng ticket (docs/03 mục 9). Không chép tóm tắt của Agent.
+export const TICKET_CLOSED_EVENT_TYPE = "TICKET_CLOSED";
+const ticketClosedNotification = (ticketId: string) => ({
+  title: "Ticket đã đóng",
+  body: `Ticket #${ticketId} đã được xử lý xong. Xem tóm tắt trong ticket.`,
+});
+const infoRequestedNotification = (ticketId: string) => ({
+  title: "Yêu cầu hỗ trợ cần bổ sung thông tin",
+  body: `Ticket #${ticketId} cần bạn bổ sung thông tin. Vui lòng xem lời nhắn trên ticket.`,
+});
+
+export const breachedEvent = (cycle: LockedSlaCycle): ProcessingEventInput => ({
+  eventType: "SLA_BREACHED",
+  visibility: "STAFF_ONLY",
+  beforeData: { slaStatus: cycle.status },
+  afterData: { slaStatus: "BREACHED" },
+  metadata: { slaType: cycle.slaType, dueAt: cycle.dueAt.toISOString() },
+});
+
+const statusChangedEvent = (
+  from: ProcessingStatus,
+  to: ProcessingStatus,
+  relatedMessageId?: string,
+): ProcessingEventInput => ({
+  eventType: "STATUS_CHANGED",
+  visibility: "CUSTOMER_VISIBLE",
+  ...(relatedMessageId !== undefined && { relatedMessageId }),
+  beforeData: { processingStatus: from },
+  afterData: { processingStatus: to },
+});
 const claimNotFound = () => new AppError(404, "NOT_FOUND", "Không tìm thấy yêu cầu đăng ký nhận.");
 
 // Nội dung thông báo từ chối claim. Câu chung: không chép lý do, tiêu đề hay mô tả ticket (docs/04 mục 4.11).
@@ -201,7 +295,7 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
     },
 
     async listTickets(auth, query) {
-      // Route đã chặn vai trò. Kiểm lại ở đây để phạm vi đọc không phụ thuộc vào cấu hình route.
+      // Phạm vi đọc theo vai trò do service quyết định từ danh tính đã xác thực, không phụ thuộc cấu hình route.
       if (auth.role === "ADMIN") {
         // `relation` chỉ dành cho Agent. Route đã từ chối, kiểm lại để phạm vi Admin không bị đổi ngầm.
         if (query.relation !== undefined) {
@@ -212,7 +306,13 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
         return repository.findPage({ kind: "ALL" }, query);
       }
       if (auth.role === "AGENT") return repository.findPage({ kind: "AGENT", agentId: auth.userId }, query);
-      throw new AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.");
+      // Customer: chỉ ticket do chính mình gửi, áp ngay trong truy vấn. `relation` chỉ dành cho Agent.
+      if (query.relation !== undefined) {
+        throw new AppError(400, "INVALID_REQUEST", "Tham số yêu cầu không hợp lệ.", [
+          { field: "relation", message: "Trường không được chấp nhận." },
+        ]);
+      }
+      return repository.findPage({ kind: "REQUESTER", requesterId: auth.userId }, query);
     },
 
     async listMyClaims(auth, query) {
@@ -557,5 +657,279 @@ export function createTicketService(deps: { repository: TicketRepository; now?: 
         };
       });
     },
+
+    async startTicket(auth, ticketId) {
+      await requireReadableAgentWith(repository, auth, ticketId);
+      return repository.inProcessingTransaction(async (ops) => {
+        await lockAssignedTicketWith(ops, auth, ticketId, "OPEN");
+        // occurredAt lấy đúng một lần, sau khi giữ khóa và qua mọi kiểm tra.
+        const at = now();
+        await moveStatus(ops, auth, ticketId, "OPEN", "IN_PROGRESS", at);
+        await ops.recordEvents({
+          ticketId,
+          actorId: auth.userId,
+          at,
+          events: [statusChangedEvent("OPEN", "IN_PROGRESS")],
+        });
+        return { ticketId, processingStatus: "IN_PROGRESS", occurredAt: at };
+      });
+    },
+
+    async waitForCustomer(auth, ticketId, message) {
+      await requireReadableAgentWith(repository, auth, ticketId);
+      return repository.inProcessingTransaction(async (ops) => {
+        const locked = await lockAssignedTicketWith(ops, auth, ticketId, "IN_PROGRESS");
+        // Khóa theo thứ tự cố định First Response → Resolution.
+        const firstResponse = await ops.lockSlaCycle(ticketId, "FIRST_RESPONSE");
+        const resolution = await ops.lockSlaCycle(ticketId, "RESOLUTION");
+        if (!firstResponse || !resolution) throw new Error("Thiếu chu kỳ SLA của ticket đã chấp nhận.");
+        // Ticket IN_PROGRESS không thể có Resolution đang tạm dừng, đã hoàn tất hoặc còn khoảng tạm dừng mở.
+        if (resolution.completedAt !== null || (resolution.status !== "ACTIVE" && resolution.status !== "BREACHED")) {
+          throw new Error("Chu kỳ Resolution của ticket đang xử lý ở trạng thái không hợp lệ.");
+        }
+        if (await ops.lockOpenPause(resolution.id)) throw new Error("Ticket đang xử lý nhưng còn khoảng tạm dừng mở.");
+
+        // at lấy đúng một lần, sau khi giữ khóa và qua mọi kiểm tra. Dùng cho tin nhắn, SLA, khoảng chờ, sự kiện và thông báo.
+        const at = now();
+        const messageId = await ops.insertPublicMessage({ ticketId, authorId: auth.userId, body: message, at });
+        const breaches: LockedSlaCycle[] = [];
+
+        // docs/04 mục 8.11: lời nhắn công khai là phản hồi đầu tiên nếu chưa có phản hồi hợp lệ nào. Đã có thì giữ nguyên.
+        const firstBreach = await completeFirstResponse(ops, firstResponse, messageId, at);
+        if (firstBreach) breaches.push(firstBreach);
+
+        // docs/04 mục 8.7 bước 3: đánh giá Resolution trước khi mở khoảng tạm dừng. Quá hạn thì ghi vi phạm lần đầu
+        // (giữ BREACHED); đã vi phạm thì giữ nguyên; còn hạn thì PAUSED. Hoàn tất ở đây chưa phải hoàn tất Resolution.
+        const alreadyBreached = resolution.status === "BREACHED" || resolution.breachedAt !== null;
+        const newlyBreached = !alreadyBreached && at.getTime() > resolution.dueAt.getTime();
+        const resolutionStatus: SlaStatus = alreadyBreached || newlyBreached ? "BREACHED" : "PAUSED";
+        const paused = await ops.updateCycle({
+          cycleId: resolution.id,
+          from: ["ACTIVE", "BREACHED"],
+          requireIncomplete: true,
+          status: resolutionStatus,
+          ...(newlyBreached && { breachedAt: at }),
+          at,
+        });
+        if (!paused) throw wrongState();
+        if (newlyBreached) breaches.push(resolution);
+        await ops.openPause({ cycleId: resolution.id, pausedAt: at });
+
+        await moveStatus(ops, auth, ticketId, "IN_PROGRESS", "WAITING_FOR_CUSTOMER", at);
+        await ops.recordEvents({
+          ticketId,
+          actorId: auth.userId,
+          at,
+          events: [
+            statusChangedEvent("IN_PROGRESS", "WAITING_FOR_CUSTOMER", messageId),
+            {
+              eventType: "SLA_PAUSED",
+              visibility: "CUSTOMER_VISIBLE",
+              beforeData: { slaStatus: resolution.status },
+              afterData: { slaStatus: resolutionStatus },
+            },
+            ...breaches.map(breachedEvent),
+          ],
+        });
+        await ops.insertNotification({
+          recipientId: locked.requesterId,
+          ticketId,
+          eventType: INFO_REQUESTED_EVENT_TYPE,
+          ...infoRequestedNotification(ticketId),
+          at,
+        });
+        const sla = await ops.readCycles(ticketId);
+        return { ticketId, processingStatus: "WAITING_FOR_CUSTOMER", occurredAt: at, messageId, sla };
+      });
+    },
+
+    async closeTicket(auth, ticketId) {
+      if (auth.role !== "ADMIN") throw forbidden();
+      return repository.inProcessingTransaction(async (ops) => {
+        const locked = await ops.lockTicketForProcessing(ticketId);
+        if (!locked) throw notFound();
+        if (locked.intakeStatus !== "ACCEPTED" || locked.processingStatus !== "RESOLVED") throw wrongState();
+        // Không đóng khi chưa có tóm tắt công khai mà Agent đã lưu lúc resolve.
+        if (!(await ops.hasResolutionSummary(ticketId))) {
+          throw new AppError(409, "STATE_CONFLICT", "Ticket chưa có tóm tắt xử lý để đóng.");
+        }
+
+        // at lấy đúng một lần, sau khi giữ khóa và qua mọi kiểm tra. Kết quả SLA giữ nguyên: không ghi chu kỳ nào.
+        const at = now();
+        if (!(await ops.closeResolved({ ticketId, at }))) throw wrongState();
+        await ops.recordEvents({
+          ticketId,
+          actorId: auth.userId,
+          at,
+          events: [
+            {
+              eventType: "TICKET_CLOSED",
+              visibility: "CUSTOMER_VISIBLE",
+              beforeData: { processingStatus: "RESOLVED" },
+              afterData: { processingStatus: "CLOSED" },
+            },
+          ],
+        });
+        await ops.insertNotification({
+          recipientId: locked.requesterId,
+          ticketId,
+          eventType: TICKET_CLOSED_EVENT_TYPE,
+          ...ticketClosedNotification(ticketId),
+          at,
+        });
+        return { ticketId, processingStatus: "CLOSED", occurredAt: at };
+      });
+    },
+
+    async resumeTicket(auth, ticketId) {
+      await requireReadableAgentWith(repository, auth, ticketId);
+      return repository.inProcessingTransaction(async (ops) => {
+        await lockAssignedTicketWith(ops, auth, ticketId, "WAITING_FOR_CUSTOMER");
+        const cycle = await ops.lockSlaCycle(ticketId, "RESOLUTION");
+        if (!cycle) throw new Error("Thiếu chu kỳ Resolution của ticket đang chờ Customer.");
+        const pause = await ops.lockOpenPause(cycle.id);
+        if (!pause) throw new Error("Ticket đang chờ Customer nhưng không có khoảng tạm dừng đang mở.");
+        // Chỉ PAUSED hoặc BREACHED (đã vi phạm trước khi tạm dừng) hợp lệ khi đang chờ. Trạng thái khác là dữ liệu hỏng.
+        if (cycle.status !== "PAUSED" && cycle.status !== "BREACHED") {
+          throw new Error("Chu kỳ Resolution của ticket đang chờ Customer ở trạng thái không hợp lệ.");
+        }
+
+        const at = now();
+        // Thời điểm tiếp tục không được trước thời điểm tạm dừng (CHECK ticket_sla_pauses_resume_order_chk).
+        const resumedAt = at.getTime() < pause.pausedAt.getTime() ? pause.pausedAt : at;
+        const dueTime = cycle.dueAt.getTime() + (resumedAt.getTime() - pause.pausedAt.getTime());
+        if (dueTime > MAX_DUE_AT.getTime()) {
+          throw new AppError(422, "VALIDATION_ERROR", "Không thể tiếp tục: thời hạn SLA vượt giới hạn lưu trữ.");
+        }
+        const status: SlaStatus = cycle.status === "PAUSED" ? "ACTIVE" : cycle.status;
+
+        if (!(await ops.closePause({ pauseId: pause.id, resumedAt }))) throw wrongState();
+        // breached_at đã có được giữ nguyên: không truyền breachedAt.
+        const updated = await ops.updateCycle({
+          cycleId: cycle.id,
+          from: ["PAUSED", "BREACHED"],
+          requireIncomplete: true,
+          status,
+          dueAt: new Date(dueTime),
+          at,
+        });
+        if (!updated) throw wrongState();
+        await moveStatus(ops, auth, ticketId, "WAITING_FOR_CUSTOMER", "IN_PROGRESS", at);
+        await ops.recordEvents({
+          ticketId,
+          actorId: auth.userId,
+          at,
+          events: [
+            statusChangedEvent("WAITING_FOR_CUSTOMER", "IN_PROGRESS"),
+            {
+              eventType: "SLA_RESUMED",
+              visibility: "CUSTOMER_VISIBLE",
+              beforeData: { slaStatus: cycle.status, dueAt: cycle.dueAt.toISOString() },
+              afterData: { slaStatus: status, dueAt: new Date(dueTime).toISOString() },
+              metadata: { waitedMilliseconds: resumedAt.getTime() - pause.pausedAt.getTime() },
+            },
+          ],
+        });
+        const sla = (await ops.readCycles(ticketId)).filter((item) => item.slaType === "RESOLUTION");
+        return { ticketId, processingStatus: "IN_PROGRESS", occurredAt: at, sla };
+      });
+    },
+
+    async resolveTicket(auth, ticketId, summary) {
+      await requireReadableAgentWith(repository, auth, ticketId);
+      return repository.inProcessingTransaction(async (ops) => {
+        await lockAssignedTicketWith(ops, auth, ticketId, "IN_PROGRESS");
+        // Khóa theo thứ tự cố định First Response → Resolution.
+        const firstResponse = await ops.lockSlaCycle(ticketId, "FIRST_RESPONSE");
+        const resolution = await ops.lockSlaCycle(ticketId, "RESOLUTION");
+        if (!firstResponse || !resolution) throw new Error("Thiếu chu kỳ SLA của ticket đã chấp nhận.");
+        // Ticket IN_PROGRESS không thể có Resolution đang tạm dừng hoặc đã hoàn tất.
+        if (resolution.completedAt !== null || (resolution.status !== "ACTIVE" && resolution.status !== "BREACHED")) {
+          throw new Error("Chu kỳ Resolution của ticket đang xử lý ở trạng thái không hợp lệ.");
+        }
+
+        // at lấy đúng một lần, sau khi giữ khóa và qua mọi kiểm tra. Dùng cho tin nhắn, SLA, trạng thái và sự kiện.
+        const at = now();
+        const messageId = await ops.insertPublicMessage({ ticketId, authorId: auth.userId, body: summary, at });
+        const breaches: LockedSlaCycle[] = [];
+
+        // docs/04 mục 8.11: tóm tắt công khai là phản hồi đầu tiên nếu chưa có phản hồi hợp lệ nào. Đã có thì giữ nguyên.
+        const firstBreach = await completeFirstResponse(ops, firstResponse, messageId, at);
+        if (firstBreach) breaches.push(firstBreach);
+
+        const outcome = evaluateCompletion(resolution, at);
+        const resolved = await ops.updateCycle({
+          cycleId: resolution.id,
+          from: ["ACTIVE", "BREACHED"],
+          requireIncomplete: true,
+          status: outcome.status,
+          completedAt: at,
+          ...(outcome.newlyBreached && { breachedAt: at }),
+          at,
+        });
+        if (!resolved) throw wrongState();
+        if (outcome.newlyBreached) breaches.push(resolution);
+
+        await moveStatus(ops, auth, ticketId, "IN_PROGRESS", "RESOLVED", at);
+        await ops.recordEvents({
+          ticketId,
+          actorId: auth.userId,
+          at,
+          events: [
+            {
+              eventType: "TICKET_RESOLVED",
+              visibility: "CUSTOMER_VISIBLE",
+              relatedMessageId: messageId,
+              beforeData: { processingStatus: "IN_PROGRESS" },
+              afterData: { processingStatus: "RESOLVED" },
+            },
+            ...breaches.map(breachedEvent),
+          ],
+        });
+        const sla = await ops.readCycles(ticketId);
+        return { ticketId, processingStatus: "RESOLVED", occurredAt: at, messageId, sla };
+      });
+    },
   };
+}
+
+// Phạm vi đọc xác định ngoài giao dịch, trước khi khóa. Chưa đủ để ghi: quyền phụ trách được kiểm lại sau khi giữ khóa.
+async function requireReadableAgentWith(
+  repository: TicketRepository,
+  auth: AuthContext,
+  ticketId: string,
+): Promise<void> {
+  if (auth.role !== "AGENT") throw forbidden();
+  const facts = await repository.findReadableFacts(ticketId, auth.userId);
+  if (!facts || relationOf(facts, auth.userId) === null) throw notFound();
+}
+
+// Khóa ticket rồi Agent, rồi kiểm theo thứ tự: không tồn tại 404 → Agent không ACTIVE hoặc không phải assignee 403
+// → trạng thái sai 409. Mọi kiểm tra xảy ra trước lần ghi đầu.
+async function lockAssignedTicketWith(
+  ops: ProcessingOps,
+  auth: AuthContext,
+  ticketId: string,
+  expected: ProcessingStatus,
+): Promise<LockedProcessingTicket> {
+  const locked = await ops.lockTicketForProcessing(ticketId);
+  if (!locked) throw notFound();
+  const agent = await ops.lockAgentForProcessing(auth.userId);
+  if (!agent || agent.role !== "AGENT" || agent.status !== "ACTIVE" || locked.assignedAgentId !== auth.userId) {
+    throw forbidden();
+  }
+  if (locked.intakeStatus !== "ACCEPTED" || locked.processingStatus !== expected) throw wrongState();
+  return locked;
+}
+
+// Cập nhật có điều kiện không khớp dòng nào dù đã giữ khóa: điều kiện đã đổi, coi là xung đột.
+async function moveStatus(
+  ops: ProcessingOps,
+  auth: AuthContext,
+  ticketId: string,
+  from: ProcessingStatus,
+  to: ProcessingStatus,
+  at: Date,
+): Promise<void> {
+  if (!(await ops.transitionStatus({ ticketId, agentId: auth.userId, from, to, at }))) throw wrongState();
 }

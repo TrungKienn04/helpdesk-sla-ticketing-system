@@ -316,15 +316,27 @@ describe("GET /tickets trên MySQL thật: tìm q theo chuỗi con của subject
 });
 
 describe("GET /tickets trên MySQL thật: vai trò", () => {
-  // Danh sách của Agent có suite riêng: ticket-agent-read-api.test.ts. Danh sách của Customer chưa có nên vẫn 403.
-  it("Customer sở hữu ticket và Customer khác đều nhận 403, kể cả khi query sai", async () => {
-    for (const user of [fx.customerA, fx.customerB]) {
-      const response = await list(user.id, mine());
-      expect(response.status).toBe(403);
-      expect(response.body.error.code).toBe("FORBIDDEN");
-      expect(JSON.stringify(response.body)).not.toContain(TOKEN);
+  // Danh sách của Agent có suite riêng: ticket-agent-read-api.test.ts. Customer chỉ thấy ticket do chính mình gửi.
+  it("Customer sở hữu thấy đúng ticket của mình; Customer khác nhận danh sách rỗng", async () => {
+    const owner = await list(fx.customerA.id, mine());
+    expect(owner.status).toBe(200);
+    expect(owner.body.pagination.total).toBe(seeded.length);
+    expect(idsOf(owner.body).sort()).toEqual(seeded.map((item) => item.id).sort());
 
-      expect((await list(user.id, { page: 0, sort: "bad" })).status).toBe(403);
+    const other = await list(fx.customerB.id, mine());
+    expect(other.status).toBe(200);
+    expect(other.body.pagination.total).toBe(0);
+    expect(other.body.data).toEqual([]);
+    expect(JSON.stringify(other.body)).not.toContain(TOKEN);
+  });
+
+  it("Customer gửi relation hoặc query sai nhận 400 INVALID_REQUEST", async () => {
+    for (const user of [fx.customerA, fx.customerB]) {
+      for (const query of [{ relation: "CANDIDATE" }, { page: 0, sort: "bad" }] as Record<string, string | number>[]) {
+        const response = await list(user.id, mine(query));
+        expect(response.status).toBe(400);
+        expect(response.body.error.code).toBe("INVALID_REQUEST");
+      }
     }
   });
 

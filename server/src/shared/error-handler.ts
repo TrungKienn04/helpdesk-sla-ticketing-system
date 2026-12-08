@@ -8,16 +8,29 @@ export const notFoundHandler: RequestHandler = (_req, _res, next) => {
 
 // Chỉ ánh xạ các lỗi parser đã biết. Lỗi khác được coi là lỗi bất ngờ.
 function fromParserError(error: unknown): AppError | null {
-  if (typeof error !== "object" || error === null || !("type" in error)) return null;
+  if (typeof error !== "object" || error === null || !("type" in error))
+    return null;
 
   switch (error.type) {
     case "entity.parse.failed":
-      return new AppError(400, "INVALID_REQUEST", "Nội dung JSON không hợp lệ.");
+      return new AppError(
+        400,
+        "INVALID_REQUEST",
+        "Nội dung JSON không hợp lệ.",
+      );
     case "charset.unsupported":
     case "encoding.unsupported":
-      return new AppError(400, "INVALID_REQUEST", "Bộ ký tự hoặc kiểu mã hóa không được hỗ trợ.");
+      return new AppError(
+        400,
+        "INVALID_REQUEST",
+        "Bộ ký tự hoặc kiểu mã hóa không được hỗ trợ.",
+      );
     case "entity.too.large":
-      return new AppError(413, "PAYLOAD_TOO_LARGE", "Nội dung gửi lên vượt giới hạn.");
+      return new AppError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        "Nội dung gửi lên vượt giới hạn.",
+      );
     default:
       return null;
   }
@@ -28,7 +41,9 @@ function logUnexpected(requestId: string, error: unknown): void {
   const name = error instanceof Error ? error.name : typeof error;
   const frames =
     error instanceof Error
-      ? (error.stack ?? "").split("\n").filter((line) => line.startsWith("    at "))
+      ? (error.stack ?? "")
+          .split("\n")
+          .filter((line) => line.startsWith("    at "))
       : [];
   console.error([`[${requestId}] Lỗi bất ngờ: ${name}`, ...frames].join("\n"));
 }
@@ -44,7 +59,11 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
 
   if (appError === null) {
     logUnexpected(requestId, error);
-    appError = new AppError(500, "INTERNAL_ERROR", "Đã xảy ra lỗi. Vui lòng thử lại sau.");
+    appError = new AppError(
+      500,
+      "INTERNAL_ERROR",
+      "Đã xảy ra lỗi. Vui lòng thử lại sau.",
+    );
   }
 
   res.status(appError.status).json({

@@ -2,8 +2,24 @@ import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import type { AcceptanceMessages, SlaProposal } from "../sla/sla-decision.js";
 import type { Priority } from "../sla/sla-options.js";
 import { type ActiveSlaPolicy, findActivePolicy } from "../sla/sla.repository.js";
-import { type AccessFacts, type TicketRelation, agentReadWhere, relationWhere } from "./ticket-access.js";
-import type { IntakeStatus, ProcessingStatus, TicketRecord, TicketSummaryRecord } from "./ticket.mapper.js";
+import type { Role } from "../../shared/auth/authenticate.js";
+import {
+  type AccessFacts,
+  type TicketRelation,
+  agentReadWhere,
+  assignedToWhere,
+  relationOf,
+  relationWhere,
+} from "./ticket-access.js";
+import type {
+  IntakeStatus,
+  ProcessingSlaCycleRecord,
+  ProcessingStatus,
+  SlaStatus,
+  SlaType,
+  TicketRecord,
+  TicketSummaryRecord,
+} from "./ticket.mapper.js";
 
 export const TICKET_SORTS = ["createdAt:desc", "createdAt:asc", "updatedAt:desc", "updatedAt:asc"] as const;
 export type TicketSort = (typeof TICKET_SORTS)[number];
@@ -23,8 +39,9 @@ export interface TicketListQuery {
 
 // Phạm vi đọc do service quyết định từ vai trò đã xác thực, không lấy từ input của client.
 // ALL: Admin. AGENT: ticket giao cho chính Agent hoặc ứng viên (ticket-access.ts). Customer (requesterId) chưa có list.
-export type TicketListScope = { kind: "ALL" } | { kind: "AGENT"; agentId: string };
-export type TicketDetailScope = TicketListScope | { kind: "REQUESTER"; requesterId: string };
+// REQUESTER: Customer chỉ thấy ticket do chính mình gửi.
+export type TicketListScope = { kind: "ALL" } | { kind: "AGENT"; agentId: string } | { kind: "REQUESTER"; requesterId: string };
+export type TicketDetailScope = TicketListScope;
 
 export interface TicketPage {
   items: TicketSummaryRecord[];
@@ -259,8 +276,196 @@ export interface ClaimDecisionOps {
   recordClaimApproval(input: ClaimApprovalRecord): Promise<void>;
 }
 
+// Người xem đã xác thực. Phạm vi đọc luôn suy ra từ đây, không từ input của client.
+export interface Viewer {
+  role: Role;
+  userId: string;
+}
+
+export interface PageQuery {
+  page: number;
+  pageSize: number;
+}
+
+export type MessageVisibility = "PUBLIC" | "INTERNAL";
+
+// docs/05 mục 10: Message.
+export interface MessageRecord {
+  id: string;
+  ticketId: string;
+  body: string;
+  visibility: MessageVisibility;
+  createdAt: Date;
+  author: { fullName: string; role: Role };
+}
+
+export interface MessagePage {
+  items: MessageRecord[];
+  total: number;
+}
+
+// Bản ghi sự kiện thô cho mapper chọn trường theo vai trò. Không bao giờ trả thẳng ra API.
+export interface EventRecord {
+  id: string;
+  eventType: string;
+  visibility: "CUSTOMER_VISIBLE" | "STAFF_ONLY";
+  createdAt: Date;
+  relatedMessageId: string | null;
+  // Mức hiển thị của tin nhắn liên quan, để chỉ trả relatedMessageId khi người xem được đọc tin nhắn đó.
+  relatedMessageVisibility: MessageVisibility | null;
+  beforeData: unknown;
+  afterData: unknown;
+}
+
+export interface EventPage {
+  items: EventRecord[];
+  total: number;
+}
+
+export interface NotificationListQuery extends PageQuery {
+  unreadOnly: boolean;
+}
+
+// docs/05 mục 10: Notification. Không có payload. ticketId null khi người nhận không còn quyền xem ticket.
+export interface NotificationRecord {
+  id: string;
+  eventType: string;
+  title: string;
+  body: string;
+  ticketId: string | null;
+  readAt: Date | null;
+  createdAt: Date;
+}
+
+export interface NotificationPage {
+  items: NotificationRecord[];
+  total: number;
+}
+
+// Ticket đọc sau khi khóa hàng cho thao tác xử lý của Agent. Chứa Customer gửi ticket để dành cho thông báo.
+export interface LockedProcessingTicket {
+  requesterId: string;
+  intakeStatus: IntakeStatus;
+  processingStatus: ProcessingStatus | null;
+  assignedAgentId: string | null;
+}
+
+// Chu kỳ SLA đọc sau khi khóa hàng. Chỉ chứa dữ liệu service cần để đánh giá.
+export interface LockedSlaCycle {
+  id: string;
+  slaType: SlaType;
+  status: SlaStatus;
+  dueAt: Date;
+  completedAt: Date | null;
+  breachedAt: Date | null;
+}
+
+export interface LockedSlaPause {
+  id: string;
+  pausedAt: Date;
+}
+
+// docs/04 mục 4.10. Giá trị là chuỗi kiểm soát trong cột VARCHAR, không phải enum DB.
+export type ProcessingEventType =
+  | "STATUS_CHANGED"
+  | "SLA_PAUSED"
+  | "SLA_RESUMED"
+  | "SLA_BREACHED"
+  | "TICKET_RESOLVED"
+  | "TICKET_CLOSED"
+  | "PUBLIC_REPLY_ADDED"
+  | "INTERNAL_NOTE_ADDED";
+
+// Dữ liệu sự kiện do service dựng sẵn. Repository chỉ ghi lại, không thêm trường nào.
+export interface ProcessingEventInput {
+  eventType: ProcessingEventType;
+  visibility: "CUSTOMER_VISIBLE" | "STAFF_ONLY";
+  relatedMessageId?: string;
+  beforeData: Record<string, string | number | null>;
+  afterData: Record<string, string | number | null>;
+  metadata?: Record<string, string | number | null>;
+}
+
+export interface CycleUpdate {
+  cycleId: string;
+  // Chỉ cập nhật khi chu kỳ đang ở một trong các trạng thái này.
+  from: readonly SlaStatus[];
+  // Chỉ cập nhật khi completed_at còn trống (First Response và Resolution chỉ hoàn tất một lần).
+  requireIncomplete: boolean;
+  status: SlaStatus;
+  // Chỉ ghi trường nào có mặt. breachedAt chỉ được truyền khi lần đầu ghi nhận vi phạm, để giữ giá trị đã có.
+  dueAt?: Date;
+  completedAt?: Date;
+  breachedAt?: Date;
+  qualifyingMessageId?: string;
+  at: Date;
+}
+
+// Các thao tác của Agent xử lý ticket, cùng một giao dịch (docs/04 mục 8.7 đến 8.9). Service quyết định thứ tự và điều kiện.
+export interface ProcessingOps {
+  // SELECT ... FOR UPDATE. Phải là lần truy cập ticket đầu tiên. null khi ticket không tồn tại.
+  lockTicketForProcessing(ticketId: string): Promise<LockedProcessingTicket | null>;
+  // SELECT ... FOR SHARE trên dòng user. Chỉ gọi sau khi đã khóa ticket. null khi không tồn tại.
+  lockAgentForProcessing(agentId: string): Promise<LockedAgentRow | null>;
+  // Khóa chu kỳ của ticket theo loại (cycle_number 1) rồi đọc. Chỉ gọi sau khi đã khóa ticket. null khi không có.
+  lockSlaCycle(ticketId: string, slaType: SlaType): Promise<LockedSlaCycle | null>;
+  // Khóa khoảng tạm dừng đang mở của chu kỳ. null khi không có.
+  lockOpenPause(cycleId: string): Promise<LockedSlaPause | null>;
+  // Cập nhật có điều kiện (ID, ACCEPTED, from, assignee). false khi không khớp dòng nào.
+  transitionStatus(input: {
+    ticketId: string;
+    agentId: string;
+    from: ProcessingStatus;
+    to: ProcessingStatus;
+    at: Date;
+  }): Promise<boolean>;
+  // Tin nhắn của người dùng với mức hiển thị cho trước. Trả bản ghi kèm tác giả.
+  insertMessage(input: {
+    ticketId: string;
+    authorId: string;
+    visibility: MessageVisibility;
+    body: string;
+    at: Date;
+  }): Promise<MessageRecord>;
+  // Đã có sự kiện TICKET_RESOLVED tham chiếu một tóm tắt công khai (điều kiện đóng ticket).
+  hasResolutionSummary(ticketId: string): Promise<boolean>;
+  // Cập nhật có điều kiện (ID, ACCEPTED, RESOLVED) sang CLOSED. false khi không khớp dòng nào.
+  closeResolved(input: { ticketId: string; at: Date }): Promise<boolean>;
+  // Tin nhắn PUBLIC của Agent. Trả ID tin nhắn.
+  insertPublicMessage(input: { ticketId: string; authorId: string; body: string; at: Date }): Promise<string>;
+  // Mở khoảng tạm dừng cho chu kỳ Resolution. Chỉ gọi khi chưa có khoảng nào đang mở (unique open_marker là lớp chặn cuối).
+  openPause(input: { cycleId: string; pausedAt: Date }): Promise<void>;
+  // Đúng một thông báo trong ứng dụng cho người nhận, thời điểm `at`. Nội dung do service dựng sẵn.
+  insertNotification(input: {
+    recipientId: string;
+    ticketId: string;
+    eventType: string;
+    title: string;
+    body: string;
+    at: Date;
+  }): Promise<void>;
+  // Đóng khoảng tạm dừng còn mở. false khi khoảng đó không còn mở.
+  closePause(input: { pauseId: string; resumedAt: Date }): Promise<boolean>;
+  // Cập nhật chu kỳ có điều kiện. false khi không khớp dòng nào.
+  updateCycle(input: CycleUpdate): Promise<boolean>;
+  // Ghi các sự kiện theo thứ tự, actor là Agent, cùng thời điểm `at`.
+  recordEvents(input: { ticketId: string; actorId: string; at: Date; events: ProcessingEventInput[] }): Promise<void>;
+  // Đọc lại các chu kỳ của ticket (First Response trước, Resolution sau), kèm thời điểm bắt đầu tạm dừng đang mở.
+  readCycles(ticketId: string): Promise<ProcessingSlaCycleRecord[]>;
+}
+
 export interface TicketRepository {
   inTransaction<T>(run: (ops: TicketOps) => Promise<T>): Promise<T>;
+  inProcessingTransaction<T>(run: (ops: ProcessingOps) => Promise<T>): Promise<T>;
+  // Phạm vi đọc trao đổi áp ngay trong truy vấn: Customer sở hữu (chỉ PUBLIC), Agent đang phụ trách, Admin. Ngoài phạm vi
+  // hoặc không tồn tại: null. Lọc mức hiển thị trước khi đếm và phân trang nên total khớp với quyền của người xem.
+  findMessagePage(ticketId: string, viewer: Viewer, query: PageQuery): Promise<MessagePage | null>;
+  // Như findMessagePage, cho sự kiện: Customer chỉ thấy CUSTOMER_VISIBLE.
+  findEventPage(ticketId: string, viewer: Viewer, query: PageQuery): Promise<EventPage | null>;
+  // Thông báo của chính người dùng, mới nhất trước. ticketId được che (null) khi người nhận không còn quyền xem ticket.
+  findNotificationPage(viewer: Viewer, query: NotificationListQuery): Promise<NotificationPage>;
+  // Đánh dấu đã đọc thông báo của chính người dùng. Lần đầu ghi readAt, lần sau giữ nguyên. null: không tồn tại hoặc của người khác.
+  markNotificationRead(viewer: Viewer, notificationId: string, at: Date): Promise<NotificationRecord | null>;
   inAssignmentTransaction<T>(run: (ops: AssignmentOps) => Promise<T>): Promise<T>;
   inClaimTransaction<T>(run: (ops: ClaimOps) => Promise<T>): Promise<T>;
   inClaimDecisionTransaction<T>(run: (ops: ClaimDecisionOps) => Promise<T>): Promise<T>;
@@ -343,6 +548,8 @@ function scopeFilter(scope: TicketListScope): Prisma.TicketWhereInput {
       return {};
     case "AGENT":
       return agentReadWhere(scope.agentId);
+    case "REQUESTER":
+      return { requesterId: BigInt(scope.requesterId) };
   }
 }
 
@@ -353,13 +560,7 @@ function relationFilter(scope: TicketListScope, query: TicketListQuery): Prisma.
 
 function detailWhere(ticketId: string, scope: TicketDetailScope): Prisma.TicketWhereInput {
   const id = BigInt(ticketId);
-  switch (scope.kind) {
-    case "REQUESTER":
-      return { id, requesterId: BigInt(scope.requesterId) };
-    case "ALL":
-    case "AGENT":
-      return { AND: [{ id }, scopeFilter(scope)] };
-  }
+  return { AND: [{ id }, scopeFilter(scope)] };
 }
 
 // Một nơi duy nhất dựng điều kiện lọc cho cả findMany lẫn count.
@@ -375,6 +576,63 @@ function buildWhere(scope: TicketListScope, query: TicketListQuery): Prisma.Tick
         ...(query.q !== undefined && { subject: { contains: escapeLikeLiteral(query.q) } }),
       },
     ],
+  };
+}
+
+// Phạm vi đọc trao đổi và lịch sử. Agent chỉ đọc khi đang phụ trách: ứng viên chưa giao chưa được đọc trao đổi.
+function conversationScope(ticketId: string, viewer: Viewer): Prisma.TicketWhereInput {
+  const id = BigInt(ticketId);
+  switch (viewer.role) {
+    case "CUSTOMER":
+      return { id, requesterId: BigInt(viewer.userId) };
+    case "AGENT":
+      return { AND: [{ id }, assignedToWhere(viewer.userId)] };
+    case "ADMIN":
+      return { id };
+  }
+}
+
+const notificationTicketSelect = {
+  requesterId: true,
+  assignedAgentId: true,
+  intakeStatus: true,
+  processingStatus: true,
+} satisfies Prisma.TicketSelect;
+
+type NotificationRow = Prisma.UserNotificationGetPayload<{
+  include: { ticket: { select: typeof notificationTicketSelect } };
+}>;
+
+// Người nhận phải còn quyền xem ticket thì mới nhận ticketId (docs/04 mục 4.11). Dữ liệu đã lưu không đổi.
+function canViewTicket(viewer: Viewer, ticket: NonNullable<NotificationRow["ticket"]>): boolean {
+  switch (viewer.role) {
+    case "ADMIN":
+      return true;
+    case "CUSTOMER":
+      return String(ticket.requesterId) === viewer.userId;
+    case "AGENT":
+      return (
+        relationOf(
+          {
+            intakeStatus: ticket.intakeStatus,
+            processingStatus: ticket.processingStatus,
+            assignedAgentId: idOrNull(ticket.assignedAgentId),
+          },
+          viewer.userId,
+        ) !== null
+      );
+  }
+}
+
+function toNotificationRecord(row: NotificationRow, viewer: Viewer): NotificationRecord {
+  return {
+    id: String(row.id),
+    eventType: row.eventType,
+    title: row.title,
+    body: row.body,
+    ticketId: row.ticketId !== null && row.ticket && canViewTicket(viewer, row.ticket) ? String(row.ticketId) : null,
+    readAt: row.readAt,
+    createdAt: row.createdAt,
   };
 }
 
@@ -967,14 +1225,325 @@ function createClaimDecisionOps(tx: Prisma.TransactionClient): ClaimDecisionOps 
   };
 }
 
+function createProcessingOps(tx: Prisma.TransactionClient): ProcessingOps {
+  return {
+    async lockTicketForProcessing(ticketId) {
+      // ID bind tham số. CAST sang CHAR để kiểu trả về không phụ thuộc cách driver đọc BIGINT UNSIGNED và ENUM.
+      const rows = await tx.$queryRaw<
+        {
+          requesterId: string;
+          intakeStatus: IntakeStatus;
+          processingStatus: ProcessingStatus | null;
+          assignedAgentId: string | null;
+        }[]
+      >`
+        SELECT CAST(requester_id AS CHAR) AS requesterId,
+               CAST(intake_status AS CHAR) AS intakeStatus,
+               CAST(processing_status AS CHAR) AS processingStatus,
+               CAST(assigned_agent_id AS CHAR) AS assignedAgentId
+        FROM tickets WHERE id = ${BigInt(ticketId)} FOR UPDATE`;
+      return rows[0] ?? null;
+    },
+
+    lockAgentForProcessing: (agentId) => lockUserRow(tx, agentId),
+
+    async lockSlaCycle(ticketId, slaType) {
+      // Khóa bằng truy vấn thô chỉ lấy ID, rồi đọc các trường bằng Prisma để không phụ thuộc cách driver đọc DATETIME.
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT CAST(id AS CHAR) AS id FROM ticket_sla_cycles
+        WHERE ticket_id = ${BigInt(ticketId)} AND sla_type = ${slaType} AND cycle_number = 1 FOR UPDATE`;
+      const locked = rows[0];
+      if (!locked) return null;
+      const cycle = await tx.ticketSlaCycle.findUniqueOrThrow({
+        where: { id: BigInt(locked.id) },
+        select: { slaType: true, status: true, dueAt: true, completedAt: true, breachedAt: true },
+      });
+      return { id: locked.id, ...cycle };
+    },
+
+    async lockOpenPause(cycleId) {
+      const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT CAST(id AS CHAR) AS id FROM ticket_sla_pauses
+        WHERE sla_cycle_id = ${BigInt(cycleId)} AND resumed_at IS NULL FOR UPDATE`;
+      const locked = rows[0];
+      if (!locked) return null;
+      const pause = await tx.ticketSlaPause.findUniqueOrThrow({
+        where: { id: BigInt(locked.id) },
+        select: { pausedAt: true },
+      });
+      return { id: locked.id, pausedAt: pause.pausedAt };
+    },
+
+    async transitionStatus(input) {
+      const { count } = await tx.ticket.updateMany({
+        where: {
+          id: BigInt(input.ticketId),
+          intakeStatus: "ACCEPTED",
+          processingStatus: input.from,
+          assignedAgentId: BigInt(input.agentId),
+        },
+        data: { processingStatus: input.to, updatedAt: input.at },
+      });
+      return count === 1;
+    },
+
+    async insertMessage(input) {
+      const row = await tx.ticketMessage.create({
+        data: {
+          ticketId: BigInt(input.ticketId),
+          authorUserId: BigInt(input.authorId),
+          visibility: input.visibility,
+          body: input.body,
+          createdAt: input.at,
+          updatedAt: input.at,
+        },
+        include: { author: { select: { fullName: true, role: true } } },
+      });
+      return {
+        id: String(row.id),
+        ticketId: String(row.ticketId),
+        body: row.body,
+        visibility: row.visibility,
+        createdAt: row.createdAt,
+        author: { fullName: row.author.fullName, role: row.author.role },
+      };
+    },
+
+    async hasResolutionSummary(ticketId) {
+      const count = await tx.ticketEvent.count({
+        where: { ticketId: BigInt(ticketId), eventType: "TICKET_RESOLVED", relatedMessageId: { not: null } },
+      });
+      return count > 0;
+    },
+
+    async closeResolved(input) {
+      const { count } = await tx.ticket.updateMany({
+        where: { id: BigInt(input.ticketId), intakeStatus: "ACCEPTED", processingStatus: "RESOLVED" },
+        data: { processingStatus: "CLOSED", updatedAt: input.at },
+      });
+      return count === 1;
+    },
+
+    async insertPublicMessage(input) {
+      const message = await tx.ticketMessage.create({
+        data: {
+          ticketId: BigInt(input.ticketId),
+          authorUserId: BigInt(input.authorId),
+          visibility: "PUBLIC",
+          body: input.body,
+          createdAt: input.at,
+          updatedAt: input.at,
+        },
+        select: { id: true },
+      });
+      return String(message.id);
+    },
+
+    async openPause(input) {
+      await tx.ticketSlaPause.create({
+        data: {
+          slaCycleId: BigInt(input.cycleId),
+          pausedAt: input.pausedAt,
+          createdAt: input.pausedAt,
+          updatedAt: input.pausedAt,
+        },
+      });
+    },
+
+    async insertNotification(input) {
+      await tx.userNotification.create({
+        data: {
+          recipientUserId: BigInt(input.recipientId),
+          ticketId: BigInt(input.ticketId),
+          eventType: input.eventType,
+          title: input.title,
+          body: input.body,
+          createdAt: input.at,
+        },
+      });
+    },
+
+    async closePause(input) {
+      const { count } = await tx.ticketSlaPause.updateMany({
+        where: { id: BigInt(input.pauseId), resumedAt: null },
+        data: { resumedAt: input.resumedAt, updatedAt: input.resumedAt },
+      });
+      return count === 1;
+    },
+
+    async updateCycle(input) {
+      const { count } = await tx.ticketSlaCycle.updateMany({
+        where: {
+          id: BigInt(input.cycleId),
+          status: { in: [...input.from] },
+          ...(input.requireIncomplete && { completedAt: null }),
+        },
+        data: {
+          status: input.status,
+          ...(input.dueAt && { dueAt: input.dueAt }),
+          ...(input.completedAt && { completedAt: input.completedAt }),
+          ...(input.breachedAt && { breachedAt: input.breachedAt }),
+          ...(input.qualifyingMessageId !== undefined && { qualifyingMessageId: BigInt(input.qualifyingMessageId) }),
+          updatedAt: input.at,
+        },
+      });
+      return count === 1;
+    },
+
+    async recordEvents(input) {
+      for (const event of input.events) {
+        await tx.ticketEvent.create({
+          data: {
+            ticketId: BigInt(input.ticketId),
+            actorUserId: BigInt(input.actorId),
+            eventType: event.eventType,
+            visibility: event.visibility,
+            ...(event.relatedMessageId !== undefined && { relatedMessageId: BigInt(event.relatedMessageId) }),
+            beforeData: event.beforeData,
+            afterData: event.afterData,
+            ...(event.metadata && { metadata: event.metadata }),
+            createdAt: input.at,
+          },
+        });
+      }
+    },
+
+    async readCycles(ticketId) {
+      const rows = await tx.ticketSlaCycle.findMany({
+        where: { ticketId: BigInt(ticketId) },
+        orderBy: [{ slaType: "asc" }, { cycleNumber: "asc" }],
+        include: { pauses: { where: { resumedAt: null }, select: { pausedAt: true }, take: 1 } },
+      });
+      return rows.map((row) => ({
+        slaType: row.slaType,
+        status: row.status,
+        targetMinutes: row.targetMinutes,
+        startedAt: row.startedAt,
+        dueAt: row.dueAt,
+        completedAt: row.completedAt,
+        breachedAt: row.breachedAt,
+        pausedAt: row.pauses[0]?.pausedAt ?? null,
+      }));
+    },
+  };
+}
+
 export function createTicketRepository(
-  prisma: Pick<PrismaClient, "$transaction" | "ticket" | "ticketClaimRequest">,
+  prisma: Pick<
+    PrismaClient,
+    "$transaction" | "ticket" | "ticketClaimRequest" | "ticketMessage" | "ticketEvent" | "userNotification"
+  >,
 ): TicketRepository {
   return {
     inTransaction: (run) => prisma.$transaction((tx) => run(createOps(tx))),
+    inProcessingTransaction: (run) => prisma.$transaction((tx) => run(createProcessingOps(tx))),
     inAssignmentTransaction: (run) => prisma.$transaction((tx) => run(createAssignmentOps(tx))),
     inClaimTransaction: (run) => prisma.$transaction((tx) => run(createClaimOps(tx))),
     inClaimDecisionTransaction: (run) => prisma.$transaction((tx) => run(createClaimDecisionOps(tx))),
+
+    async findMessagePage(ticketId, viewer, query) {
+      const where = {
+        ticketId: BigInt(ticketId),
+        // Customer không bao giờ thấy INTERNAL: lọc trong truy vấn nên cả total lẫn trang đều theo quyền.
+        ...(viewer.role === "CUSTOMER" && { visibility: "PUBLIC" as const }),
+      } satisfies Prisma.TicketMessageWhereInput;
+      const [ticketCount, total, rows] = await prisma.$transaction(
+        [
+          prisma.ticket.count({ where: conversationScope(ticketId, viewer) }),
+          prisma.ticketMessage.count({ where }),
+          prisma.ticketMessage.findMany({
+            where,
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            include: { author: { select: { fullName: true, role: true } } },
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
+      if (ticketCount === 0) return null;
+      return {
+        total,
+        items: rows.map((row) => ({
+          id: String(row.id),
+          ticketId: String(row.ticketId),
+          body: row.body,
+          visibility: row.visibility,
+          createdAt: row.createdAt,
+          author: { fullName: row.author.fullName, role: row.author.role },
+        })),
+      };
+    },
+
+    async findEventPage(ticketId, viewer, query) {
+      const where = {
+        ticketId: BigInt(ticketId),
+        ...(viewer.role === "CUSTOMER" && { visibility: "CUSTOMER_VISIBLE" as const }),
+      } satisfies Prisma.TicketEventWhereInput;
+      const [ticketCount, total, rows] = await prisma.$transaction(
+        [
+          prisma.ticket.count({ where: conversationScope(ticketId, viewer) }),
+          prisma.ticketEvent.count({ where }),
+          prisma.ticketEvent.findMany({
+            where,
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            include: { relatedMessage: { select: { visibility: true } } },
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
+      if (ticketCount === 0) return null;
+      return {
+        total,
+        items: rows.map((row) => ({
+          id: String(row.id),
+          eventType: row.eventType,
+          visibility: row.visibility,
+          createdAt: row.createdAt,
+          relatedMessageId: idOrNull(row.relatedMessageId),
+          relatedMessageVisibility: row.relatedMessage?.visibility ?? null,
+          beforeData: row.beforeData,
+          afterData: row.afterData,
+        })),
+      };
+    },
+
+    async findNotificationPage(viewer, query) {
+      const where = {
+        recipientUserId: BigInt(viewer.userId),
+        ...(query.unreadOnly && { readAt: null }),
+      } satisfies Prisma.UserNotificationWhereInput;
+      const [total, rows] = await prisma.$transaction(
+        [
+          prisma.userNotification.count({ where }),
+          prisma.userNotification.findMany({
+            where,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            skip: (query.page - 1) * query.pageSize,
+            take: query.pageSize,
+            include: { ticket: { select: notificationTicketSelect } },
+          }),
+        ],
+        { isolationLevel: "RepeatableRead" },
+      );
+      return { total, items: rows.map((row) => toNotificationRecord(row, viewer)) };
+    },
+
+    async markNotificationRead(viewer, notificationId, at) {
+      const id = BigInt(notificationId);
+      const recipientUserId = BigInt(viewer.userId);
+      return prisma.$transaction(async (tx) => {
+        // Chỉ ghi readAt khi còn trống: gọi lại giữ nguyên giá trị đã ghi lần đầu.
+        await tx.userNotification.updateMany({ where: { id, recipientUserId, readAt: null }, data: { readAt: at } });
+        const row = await tx.userNotification.findFirst({
+          where: { id, recipientUserId },
+          include: { ticket: { select: notificationTicketSelect } },
+        });
+        return row && toNotificationRecord(row, viewer);
+      });
+    },
 
     async findReadableFacts(ticketId, agentId) {
       const row = await prisma.ticket.findFirst({

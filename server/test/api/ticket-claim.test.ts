@@ -130,6 +130,21 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Tạo claim không được liệt kê claim.");
   },
+  async inProcessingTransaction() {
+    throw new Error("Test này không được xử lý ticket.");
+  },
+  async findMessagePage() {
+    throw new Error("Test này không được đọc tin nhắn.");
+  },
+  async findEventPage() {
+    throw new Error("Test này không được đọc sự kiện.");
+  },
+  async findNotificationPage() {
+    throw new Error("Test này không được đọc thông báo.");
+  },
+  async markNotificationRead() {
+    throw new Error("Test này không được đánh dấu đã đọc thông báo.");
+  },
   async inClaimDecisionTransaction() {
     throw new Error("Tạo claim không được quyết định claim.");
   },

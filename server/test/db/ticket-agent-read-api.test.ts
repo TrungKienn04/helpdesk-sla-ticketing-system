@@ -591,12 +591,22 @@ describe("Admin gán ứng viên cho A: phạm vi của A và B đổi đúng m�
 });
 
 describe("hồi quy Admin và Customer", () => {
-  it("Customer list vẫn 403 FORBIDDEN, kể cả khi gửi query sai hoặc relation", async () => {
-    for (const query of ["", qOf(READ), "?relation=CANDIDATE", "?page=0&unknown=1"]) {
-      const response = await listAs(fx.customerA.id, query);
+  it("Customer list: 200 và chỉ ticket của mình; Customer khác không thấy; relation hoặc query sai: 400 INVALID_REQUEST", async () => {
+    const mineA = await listAs(fx.customerA.id, "?pageSize=100");
+    expect(mineA.status).toBe(200);
+    expect(idsOf(mineA)).toContain(T.aOpen.id);
+    expect(mineA.body.pagination.total).toBe(await client.ticket.count({ where: { requesterId: fx.customerA.id } }));
+    expect(mineA.body.data.every((item: Record<string, unknown>) => !("relation" in item))).toBe(true);
 
-      expect(response.status).toBe(403);
-      expect(response.body.error.code).toBe("FORBIDDEN");
+    const mineB = await listAs(fx.customerB.id, "?pageSize=100");
+    expect(mineB.status).toBe(200);
+    expect(idsOf(mineB)).not.toContain(T.aOpen.id);
+    expect(mineB.body.pagination.total).toBe(await client.ticket.count({ where: { requesterId: fx.customerB.id } }));
+
+    for (const query of ["?relation=CANDIDATE", "?page=0&unknown=1"]) {
+      const response = await listAs(fx.customerA.id, query);
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe("INVALID_REQUEST");
     }
   });
 

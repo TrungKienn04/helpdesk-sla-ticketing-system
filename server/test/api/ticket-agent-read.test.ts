@@ -169,6 +169,21 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Đọc ticket của Agent không được đọc danh sách claim.");
   },
+  async inProcessingTransaction() {
+    throw new Error("Test này không được xử lý ticket.");
+  },
+  async findMessagePage() {
+    throw new Error("Test này không được đọc tin nhắn.");
+  },
+  async findEventPage() {
+    throw new Error("Test này không được đọc sự kiện.");
+  },
+  async findNotificationPage() {
+    throw new Error("Test này không được đọc thông báo.");
+  },
+  async markNotificationRead() {
+    throw new Error("Test này không được đánh dấu đã đọc thông báo.");
+  },
   async inClaimDecisionTransaction() {
     writeCalls.push("inClaimDecisionTransaction");
     throw new Error("Đọc ticket của Agent không được quyết định claim.");
@@ -543,14 +558,17 @@ describe("hồi quy Admin và Customer", () => {
     expect(listCalls).toEqual([]);
   });
 
-  it("Customer list vẫn 403, kể cả khi gửi query sai hoặc relation, và không gọi repository", async () => {
-    for (const query of ["", "?relation=CANDIDATE", "?page=0&unknown=1"]) {
-      const response = await list(CUSTOMER, query);
+  it("Customer list: query hợp lệ được nhận với scope REQUESTER; relation hoặc query sai bị 400, không gọi repository thêm", async () => {
+    expect((await list(CUSTOMER, "")).status).toBe(200);
+    expect(listCalls).toHaveLength(1);
+    expect(listCalls[0]?.scope).toEqual({ kind: "REQUESTER", requesterId: CUSTOMER });
 
-      expect(response.status).toBe(403);
-      expect(response.body.error.code).toBe("FORBIDDEN");
+    for (const query of ["?relation=CANDIDATE", "?page=0&unknown=1"]) {
+      const response = await list(CUSTOMER, query);
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe("INVALID_REQUEST");
     }
-    expect(listCalls).toEqual([]);
+    expect(listCalls).toHaveLength(1);
   });
 
   it("Customer detail: phạm vi REQUESTER, TicketDetail không có relation và không lộ trường nội bộ", async () => {

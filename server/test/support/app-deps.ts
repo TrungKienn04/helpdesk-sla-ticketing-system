@@ -16,6 +16,21 @@ export const unusedTicketRepository: TicketRepository = {
   inClaimTransaction: async () => {
     throw new Error("Test này không được tạo claim.");
   },
+  inProcessingTransaction: async () => {
+    throw new Error("Test này không được xử lý ticket.");
+  },
+  findMessagePage: async () => {
+    throw new Error("Test này không được đọc tin nhắn.");
+  },
+  findEventPage: async () => {
+    throw new Error("Test này không được đọc sự kiện.");
+  },
+  findNotificationPage: async () => {
+    throw new Error("Test này không được đọc thông báo.");
+  },
+  markNotificationRead: async () => {
+    throw new Error("Test này không được đánh dấu đã đọc thông báo.");
+  },
   inClaimDecisionTransaction: async () => {
     throw new Error("Test này không được quyết định claim.");
   },

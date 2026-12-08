@@ -68,6 +68,21 @@ const repository: TicketRepository = {
   async findClaimPage() {
     throw new Error("Danh sách ticket không được đọc danh sách claim.");
   },
+  async inProcessingTransaction() {
+    throw new Error("Test này không được xử lý ticket.");
+  },
+  async findMessagePage() {
+    throw new Error("Test này không được đọc tin nhắn.");
+  },
+  async findEventPage() {
+    throw new Error("Test này không được đọc sự kiện.");
+  },
+  async findNotificationPage() {
+    throw new Error("Test này không được đọc thông báo.");
+  },
+  async markNotificationRead() {
+    throw new Error("Test này không được đánh dấu đã đọc thông báo.");
+  },
   async inClaimDecisionTransaction() {
     otherCalls.push("inClaimDecisionTransaction");
     throw new Error("Danh sách ticket không được quyết định claim.");
@@ -293,20 +308,20 @@ describe("GET /api/v1/tickets: xác thực và vai trò", () => {
     expect(pageCalls).toEqual([]);
   });
 
-  it("Customer nhận 403 FORBIDDEN và không gọi repository", async () => {
+  it("Customer được đọc danh sách với scope REQUESTER theo chính mình", async () => {
     const response = await list(CUSTOMER);
 
-    expect(response.status).toBe(403);
-    expect(response.body.error.code).toBe("FORBIDDEN");
-    expect(pageCalls).toEqual([]);
+    expect(response.status).toBe(200);
+    expect(pageCalls).toHaveLength(1);
+    expect(pageCalls[0]?.scope).toEqual({ kind: "REQUESTER", requesterId: CUSTOMER });
     expect(otherCalls).toEqual([]);
   });
 
-  it("vai trò được kiểm trước validate: Customer gửi query sai vẫn nhận 403, không phải 400", async () => {
+  it("Customer gửi relation hoặc query sai nhận 400, không gọi repository", async () => {
     const response = await list(CUSTOMER, "?page=0&sort=bad&unknown=1&relation=CANDIDATE");
 
-    expect(response.status).toBe(403);
-    expect(response.body.error.code).toBe("FORBIDDEN");
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("INVALID_REQUEST");
     expect(pageCalls).toEqual([]);
   });
 
