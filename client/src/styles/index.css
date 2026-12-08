@@ -214,3 +214,61 @@ h1 {
   font-weight: 700;
   letter-spacing: -0.005em;
 }
+
+/* Select native: một mũi tên duy nhất, chừa chỗ để chữ không chạy dưới mũi tên (mẫu dùng @tailwindcss/forms + quy tắc này). */
+select:not([multiple]) {
+  appearance: none;
+  padding-right: 36px !important;
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+  background-position: right 10px center;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.dark select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%23A3A3A3' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e");
+}
+
+/* Radio theo mẫu (@tailwindcss/forms): vòng 16px, chọn = nền màu chủ đạo + chấm trắng. Vẫn là input[type=radio] native
+   (ngữ nghĩa, phím mũi tên, Space, disabled giữ nguyên); chỉ đổi giao diện. Focus nhìn thấy bằng vòng focus của hệ thống. */
+input[type="radio"] {
+  appearance: none;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid #6b7280;
+  border-radius: 9999px;
+  background-color: #fff;
+  color: var(--color-light-primary);
+  cursor: pointer;
+}
+input[type="radio"]:checked {
+  border-color: transparent;
+  background-color: currentColor;
+  background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='white' xmlns='http://www.w3.org/2000/svg'%3e%3ccircle cx='8' cy='8' r='3'/%3e%3c/svg%3e");
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+input[type="radio"]:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--color-light-surface), 0 0 0 4px var(--color-light-focus-ring);
+}
+input[type="radio"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+/* Dark theo mẫu: vòng chưa chọn giữ nền trắng viền xám như @tailwindcss/forms; chỉ màu và chấm của trạng thái chọn đổi. */
+.dark input[type="radio"] {
+  color: var(--color-dark-link);
+}
+.dark input[type="radio"]:checked {
+  border-color: transparent;
+  background-color: currentColor;
+  background-image: url("data:image/svg+xml,%3csvg viewBox='0 0 16 16' fill='%23202020' xmlns='http://www.w3.org/2000/svg'%3e%3ccircle cx='8' cy='8' r='3'/%3e%3c/svg%3e");
+}
+.dark input[type="radio"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-dark-surface), 0 0 0 4px var(--color-dark-focus-ring);
+}

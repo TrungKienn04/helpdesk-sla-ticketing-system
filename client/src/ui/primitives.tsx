@@ -64,12 +64,25 @@ interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
 }
 
 // Nhãn gắn với ô nhập; lỗi hiện dưới đúng ô và được đọc qua aria-describedby.
+// Nhãn bắt buộc kết thúc bằng " *": dấu sao màu cảnh báo như mẫu, vẫn là một phần chữ của nhãn.
+export function LabelText({ text }: { text: string }) {
+  if (!text.endsWith(" *")) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, -2)}{" "}
+      <span aria-hidden="true" className="text-light-on-status-danger dark:text-dark-on-status-danger">
+        *
+      </span>
+    </>
+  );
+}
+
 export function Field({ id, label, error, hint, inputRef, readOnly, className = "", ...rest }: FieldProps) {
   const describedBy = [hint ? `${id}-hint` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ") || undefined;
   return (
     <div className="flex flex-col gap-gutter-xs">
       <label htmlFor={id} className="font-label text-label-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-        {label}
+        <LabelText text={label} />
       </label>
       <input
         id={id}

@@ -1,9 +1,13 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useMatch } from "react-router";
 
 import { NAV_ITEMS, roleHome, type NavItem } from "../app/navigation";
 import { useTheme } from "../app/providers";
 import { initialsOf } from "../lib/codepoints";
+import { ticketLabel } from "../lib/format";
+import type { AdminTicketDetail } from "../api/types";
+import { NotificationBell } from "../features/notifications/NotificationBell";
+import { useTicket } from "../features/tickets/queries";
 import { session, useSession } from "../session/session";
 import { Icon, Logo } from "./primitives";
 
@@ -106,6 +110,7 @@ function HeaderActions() {
   return (
     <div className="flex items-center gap-gutter-sm relative">
       <ThemeSwitch />
+      <NotificationBell />
       <AccountMenu />
     </div>
   );
@@ -117,7 +122,7 @@ const NAV_LINK_IDLE =
   "text-light-on-surface-muted dark:text-dark-on-surface-muted hover:bg-light-surface-secondary dark:hover:bg-dark-surface-hover";
 const BACK_LINK = "text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-secondary dark:hover:bg-dark-surface-hover";
 
-function SidebarNav({ items, label, onNavigate }: { items: NavItem[]; label: string; onNavigate: (event: MouseEvent<HTMLAnchorElement>, to: string) => void }) {
+function SidebarNav({ items, label, parentTo, onNavigate }: { items: NavItem[]; label: string; parentTo?: string; onNavigate: (event: MouseEvent<HTMLAnchorElement>, to: string) => void }) {
   const groups = [...new Set(items.map((item) => item.group ?? ""))];
   return (
     <nav className="p-gutter-md flex flex-col gap-gutter-xs" aria-label={label}>
@@ -133,7 +138,7 @@ function SidebarNav({ items, label, onNavigate }: { items: NavItem[]; label: str
                 to={item.to}
                 end
                 onClick={(event) => onNavigate(event, item.to)}
-                className={({ isActive }) => `${NAV_LINK_BASE} ${isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE}`}
+                className={({ isActive }) => `${NAV_LINK_BASE} ${isActive || item.to === parentTo ? NAV_LINK_ACTIVE : NAV_LINK_IDLE}`}
               >
                 <Icon name={item.icon} className="text-[18px]" />
                 <span>{item.label}</span>
@@ -156,6 +161,21 @@ function SidebarLayout({ items, label }: { items: NavItem[]; label: string }) {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const openRef = useRef<HTMLButtonElement>(null);
+  // Mẫu mobile của màn xét duyệt (frame 13): header có mũi tên quay lại thay cho nút menu.
+  const reviewDetail = useMatch("/admin/tickets/:id");
+  const detailState = useLocation().state as { backTo?: string; backLabel?: string } | null;
+  // Mở từ danh sách (Pending review hoặc All tickets): giữ đúng nguồn đó. Mở bằng URL: chọn theo trạng thái ticket sau khi tải
+  // (Pending review nếu đang chờ xét duyệt, còn lại All tickets). Trong lúc tải hoặc khi lỗi: chưa hiện breadcrumb, không làm sáng mục nào.
+  const fromList = detailState?.backTo;
+  const ticketStatus = useTicket<AdminTicketDetail>(reviewDetail?.params.id ?? "", !!reviewDetail && !fromList).data?.intakeStatus;
+  const backTo = fromList ?? (ticketStatus === "PENDING_REVIEW" ? "/admin/review" : "/admin/tickets");
+  const backLabel = detailState?.backLabel ?? (ticketStatus === "PENDING_REVIEW" ? "Back to Pending review" : "Back to All tickets");
+  const sourceKnown = !!reviewDetail && (!!fromList || !!ticketStatus);
+  // Agent: chi tiết ticket sáng mục danh sách đã mở nó (Work queue mặc định, My claims khi mở từ đó).
+  const agentDetail = useMatch("/agent/tickets/:id");
+  const agentParent = agentDetail ? (fromList === "/agent/claims" ? "/agent/claims" : "/agent/queue") : undefined;
+  const parentItem = agentDetail ? items.find((item) => item.to === agentParent) : sourceKnown ? items.find((item) => item.to === backTo) : undefined;
+  const parentLabel = parentItem?.label ?? "";
   const closeRef = useRef<HTMLButtonElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -251,15 +271,33 @@ function SidebarLayout({ items, label }: { items: NavItem[]; label: string }) {
             <Icon name="close" className="text-[20px]" />
           </button>
         </div>
-        <SidebarNav items={items} label={label} onNavigate={onNavigate} />
+        <SidebarNav items={items} label={label} parentTo={parentItem?.to} onNavigate={onNavigate} />
       </aside>
       <div inert={open} className="flex-1 flex flex-col min-w-0">
         <header className="h-[56px] bg-light-surface dark:bg-dark-surface border-b border-light-outline dark:border-dark-outline px-page-margin-mobile sm:px-gutter-xl flex items-center justify-between">
           <div className="flex items-center gap-gutter-sm">
-            <button ref={openRef} type="button" onClick={() => setOpen(true)} aria-label="Open navigation menu" aria-expanded={open} aria-controls="app-sidebar" className={`lg:hidden ${ICON_BUTTON}`}>
+            {reviewDetail ? (
+              <span className="sm:hidden">
+                <Link to={backTo} aria-label={backLabel} className={ICON_BUTTON}>
+                  <Icon name="arrow_back" className="text-[20px]" />
+                </Link>
+              </span>
+            ) : null}
+            <button ref={openRef} type="button" onClick={() => setOpen(true)} aria-label="Open navigation menu" aria-expanded={open} aria-controls="app-sidebar" className={`lg:hidden ${reviewDetail ? "max-sm:hidden" : ""} ${ICON_BUTTON}`}>
               <Icon name="menu" className="text-[20px]" />
             </button>
-            <span className="lg:hidden font-title text-panel-title">Helpdesk</span>
+            <span className={`lg:hidden font-title text-panel-title ${reviewDetail ? "sm:hidden" : ""}`}>Helpdesk</span>
+            {reviewDetail && sourceKnown ? (
+              <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-gutter-sm font-caption text-caption text-light-on-surface-muted dark:text-dark-on-surface-muted min-w-0">
+                <Link to={backTo} className="text-light-link dark:text-dark-link hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus-ring dark:focus-visible:ring-dark-focus-ring">
+                  {parentLabel}
+                </Link>
+                <span aria-hidden="true">/</span>
+                <span aria-current="page" className="tabular-nums truncate">
+                  {ticketLabel(reviewDetail.params.id ?? "")}
+                </span>
+              </nav>
+            ) : null}
           </div>
           <HeaderActions />
         </header>
@@ -290,7 +328,7 @@ function TopLayout({ items, backTo }: { items: NavItem[]; backTo?: string }) {
                 </Link>
               ) : (
                 items.map((item) => (
-                  <NavLink key={item.to} to={item.to} className={({ isActive }) => `${NAV_LINK_BASE} whitespace-nowrap ${isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE}`}>
+                  <NavLink key={item.to} to={item.to} end className={({ isActive }) => `${NAV_LINK_BASE} whitespace-nowrap ${isActive ? NAV_LINK_ACTIVE : NAV_LINK_IDLE}`}>
                     <Icon name={item.icon} className="text-[18px]" />
                     <span>{item.label}</span>
                   </NavLink>

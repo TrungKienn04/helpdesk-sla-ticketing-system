@@ -1,3 +1,4 @@
+import { localizeFieldMessage } from "./messages";
 import type { FieldIssue } from "./types";
 
 // Lỗi do server trả (envelope error.code / error.details).
@@ -15,9 +16,10 @@ export class ApiError extends Error {
     super(message);
   }
 
-  // Lỗi theo trường: field đầu tiên khớp thắng. Dùng để hiện lỗi dưới đúng ô.
+  // Lỗi theo trường: field đầu tiên khớp thắng. Message đã được ánh xạ sang tiếng Anh (xem messages.ts).
   fieldMessage(field: string): string | undefined {
-    return this.details.find((issue) => issue.field === field)?.message;
+    const issue = this.details.find((item) => item.field === field);
+    return issue ? localizeFieldMessage(issue.message) : undefined;
   }
 }
 

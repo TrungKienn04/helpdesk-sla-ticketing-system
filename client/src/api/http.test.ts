@@ -40,7 +40,7 @@ describe("request", () => {
   it("ánh xạ error.code, details, requestId và Retry-After", async () => {
     server.use(
       http.post("*/api/v1/x", () =>
-        HttpResponse.json(errorBody("RATE_LIMITED", "Quá nhiều lần", [{ field: "a", message: "m" }]), { status: 429, headers: { "Retry-After": "90" } }),
+        HttpResponse.json(errorBody("RATE_LIMITED", "Quá nhiều lần", [{ field: "a", message: "Giá trị không hợp lệ." }]), { status: 429, headers: { "Retry-After": "90" } }),
       ),
     );
     signInAs("ADMIN");
@@ -48,7 +48,7 @@ describe("request", () => {
     expect(error).toBeInstanceOf(ApiError);
     const apiError = error as ApiError;
     expect([apiError.status, apiError.code, apiError.requestId, apiError.retryAfterSeconds]).toEqual([429, "RATE_LIMITED", "req-test", 90]);
-    expect(apiError.fieldMessage("a")).toBe("m");
+    expect(apiError.fieldMessage("a")).toBe("The value isn't valid.");
   });
 
   it("401 của request xác thực cùng epoch kết thúc phiên với lý do expired", async () => {

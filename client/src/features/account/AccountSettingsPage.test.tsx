@@ -78,12 +78,12 @@ describe("Account settings: hồ sơ", () => {
 
   it("422 tại fullName: lỗi dưới đúng ô, focus vào ô, giữ giá trị đã gõ", async () => {
     server.use(
-      http.patch("*/api/v1/auth/me", () => HttpResponse.json(errorBody("VALIDATION_ERROR", "x", [{ field: "fullName", message: "Server nói tên sai." }]), { status: 422 })),
+      http.patch("*/api/v1/auth/me", () => HttpResponse.json(errorBody("VALIDATION_ERROR", "x", [{ field: "fullName", message: "Độ dài hoặc giá trị ngoài giới hạn." }]), { status: 422 })),
     );
     const { user } = await openAccount();
     await setValue(user, "Display name", "Tên mới");
     await user.click(screen.getByRole("button", { name: "Save display name" }));
-    expect(await screen.findByText("Server nói tên sai.")).toBeInTheDocument();
+    expect(await screen.findByText("The length or value is outside the allowed range.")).toBeInTheDocument();
     expect(screen.getByLabelText("Display name")).toHaveFocus();
     expect(screen.getByLabelText("Display name")).toHaveValue("Tên mới");
   });
@@ -185,7 +185,7 @@ describe("Account settings: đổi mật khẩu", () => {
     const { router, user } = await openAccount();
     await fillPasswords(user, "sai-mat-khau-cu", "a".repeat(14));
     await submit(user);
-    expect(await screen.findByText("Mật khẩu hiện tại không đúng.")).toBeInTheDocument();
+    expect(await screen.findByText("Current password is incorrect.")).toBeInTheDocument();
     expect(screen.getByLabelText("Current password")).toHaveFocus();
     expect(screen.getByLabelText("New password")).toHaveValue("a".repeat(14));
     expect(currentPath(router)).toBe("/account");

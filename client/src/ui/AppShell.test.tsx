@@ -2,11 +2,80 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { HttpResponse, delay, http } from "msw";
 import { USERS } from "../mocks/fixtures";
+import { server } from "../mocks/server";
 import { session } from "../session/session";
 import { currentPath, renderApp, signInAs } from "../test/utils";
 
 describe("App Shell", () => {
+  it("Admin review (desktop): breadcrumb Pending review / #id và mục Pending review sáng trong sidebar", async () => {
+    signInAs("ADMIN");
+    renderApp("/admin/tickets/104");
+    const crumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "Pending review" })).toHaveAttribute("href", "/admin/review");
+    expect(within(crumb).getByText("#104")).toHaveAttribute("aria-current", "page");
+    const nav = screen.getByRole("navigation", { name: "Admin navigation" });
+    expect(within(nav).getByRole("link", { name: "Pending review" })).toHaveClass("bg-light-selected");
+    expect(within(nav).getByRole("link", { name: "All tickets" })).not.toHaveClass("bg-light-selected");
+  });
+
+  it("Admin review mở từ All tickets: breadcrumb và mục sáng là All tickets", async () => {
+    signInAs("ADMIN");
+    renderApp("/admin/tickets");
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("link", { name: "Cannot export invoices" }))[0]!);
+    const crumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "All tickets" })).toHaveAttribute("href", "/admin/tickets");
+    const nav = screen.getByRole("navigation", { name: "Admin navigation" });
+    expect(within(nav).getByRole("link", { name: "All tickets" })).toHaveClass("bg-light-selected");
+    expect(within(nav).getByRole("link", { name: "Pending review" })).not.toHaveClass("bg-light-selected");
+  });
+
+  it.each([
+    ["102", "Accepted"],
+    ["101", "Rejected"],
+  ])("deep link tới ticket %s (%s): breadcrumb và mục sáng là All tickets, không ghi Pending review", async (id) => {
+    signInAs("ADMIN");
+    renderApp(`/admin/tickets/${id}`);
+    const crumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "All tickets" })).toHaveAttribute("href", "/admin/tickets");
+    expect(within(crumb).queryByText("Pending review")).not.toBeInTheDocument();
+    expect(within(crumb).getByText(`#${id}`)).toHaveAttribute("aria-current", "page");
+    const nav = screen.getByRole("navigation", { name: "Admin navigation" });
+    expect(within(nav).getByRole("link", { name: "All tickets" })).toHaveClass("bg-light-selected");
+    expect(within(nav).getByRole("link", { name: "Pending review" })).not.toHaveClass("bg-light-selected");
+  });
+
+  it("deep link: trong lúc tải chưa hiện breadcrumb và không mục nào sáng; có dữ liệu mới hiện", async () => {
+    server.use(http.get("*/api/v1/tickets/104", async () => { await delay(150); return undefined; }));
+    signInAs("ADMIN");
+    renderApp("/admin/tickets/104");
+    const nav = await screen.findByRole("navigation", { name: "Admin navigation" });
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Pending review" })).not.toHaveClass("bg-light-selected");
+    expect(within(nav).getByRole("link", { name: "All tickets" })).not.toHaveClass("bg-light-selected");
+    expect(await screen.findByRole("navigation", { name: "Breadcrumb" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Pending review" })).toHaveClass("bg-light-selected");
+  });
+
+  it("deep link tới ticket không tồn tại: không hiện breadcrumb", async () => {
+    signInAs("ADMIN");
+    renderApp("/admin/tickets/99999");
+    await screen.findByRole("navigation", { name: "Admin navigation" });
+    await screen.findByText(/not found/i);
+    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
+  });
+
+  it("mở từ Pending review: breadcrumb Pending review", async () => {
+    signInAs("ADMIN");
+    renderApp("/admin/review");
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("link", { name: "Cannot export invoices" }))[0]!);
+    const crumb = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "Pending review" })).toHaveAttribute("href", "/admin/review");
+  });
+
   it("Admin: sidebar có nhóm Operations và Administration", async () => {
     signInAs("ADMIN");
     renderApp("/admin");

@@ -27,10 +27,11 @@ describe("route bảo vệ", () => {
     await waitFor(() => expect(currentPath(router)).toBe("/customer/requests"));
   });
 
-  it("màn hình chưa triển khai nói rõ là chưa triển khai", async () => {
+  it("mọi mục điều hướng Admin đều là màn thật, không còn màn giữ chỗ", async () => {
     signInAs("ADMIN");
     renderApp("/admin/users");
-    expect(await screen.findByText(/not implemented yet/i)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
+    expect(screen.queryByText(/not implemented yet/i)).not.toBeInTheDocument();
   });
 
   it("đường dẫn không tồn tại trong vùng của vai trò hiện trang không tìm thấy", async () => {

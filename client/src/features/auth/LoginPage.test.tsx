@@ -58,7 +58,7 @@ describe("Sign in", () => {
       const { router } = renderApp("/login");
       const user = await fill("abc", PASSWORD);
       await user.click(screen.getByRole("button", { name: "Sign in" }));
-      expect(await screen.findByText("Định dạng không hợp lệ.")).toBeInTheDocument();
+      expect(await screen.findByText("The format isn't valid.")).toBeInTheDocument();
       expect(screen.getByLabelText("Email")).toHaveFocus();
       expect(screen.getByLabelText("Email")).toHaveValue("abc");
       expect(screen.getByLabelText("Password")).toHaveValue(PASSWORD);
@@ -68,12 +68,12 @@ describe("Sign in", () => {
     });
 
     it("cả email và password lỗi: hiện cả hai, focus Email trước", async () => {
-      server.use(validation([{ field: "password", message: "Mật khẩu sai kiểu." }, { field: "email", message: "Email sai kiểu." }]));
+      server.use(validation([{ field: "password", message: "Trường bắt buộc hoặc sai kiểu dữ liệu." }, { field: "email", message: "Giá trị không hợp lệ." }]));
       renderApp("/login");
       const user = await fill("abc", "x");
       await user.click(screen.getByRole("button", { name: "Sign in" }));
-      expect(await screen.findByText("Email sai kiểu.")).toBeInTheDocument();
-      expect(screen.getByText("Mật khẩu sai kiểu.")).toBeInTheDocument();
+      expect(await screen.findByText("The value isn't valid.")).toBeInTheDocument();
+      expect(screen.getByText("This field is required or has the wrong type.")).toBeInTheDocument();
       expect(screen.getByLabelText("Email")).toHaveFocus();
     });
 
@@ -82,7 +82,7 @@ describe("Sign in", () => {
       renderApp("/login");
       const user = await fill("customer@example.test", "x");
       await user.click(screen.getByRole("button", { name: "Sign in" }));
-      expect(await screen.findByText("Độ dài hoặc giá trị ngoài giới hạn.")).toBeInTheDocument();
+      expect(await screen.findByText("The length or value is outside the allowed range.")).toBeInTheDocument();
       expect(screen.getByLabelText("Password")).toHaveFocus();
       expect(screen.getByLabelText("Email")).toHaveValue("customer@example.test");
     });
@@ -101,7 +101,7 @@ describe("Sign in", () => {
       const { router } = renderApp("/login");
       const user = await fill("abc", PASSWORD);
       await user.click(screen.getByRole("button", { name: "Sign in" }));
-      expect(await screen.findByText("Định dạng không hợp lệ.")).toBeInTheDocument();
+      expect(await screen.findByText("The format isn't valid.")).toBeInTheDocument();
       server.resetHandlers();
       await user.clear(screen.getByLabelText("Email"));
       await user.type(screen.getByLabelText("Email"), "customer@example.test");
