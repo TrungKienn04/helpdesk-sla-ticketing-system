@@ -1,7 +1,9 @@
 import { createApp } from "./app.js";
 import { type AppConfig, loadAppConfig } from "./config/app-config.js";
 import { ConfigError } from "./config/env.js";
+import { createAdminRepository } from "./modules/admin/admin.repository.js";
 import { createAuthRepository } from "./modules/auth/auth.repository.js";
+import { createReportRepository } from "./modules/reports/report.repository.js";
 import { createSlaRepository } from "./modules/sla/sla.repository.js";
 import { createTicketRepository } from "./modules/tickets/ticket.repository.js";
 import { DbConfigError, createPrismaClient } from "./shared/db.js";
@@ -47,6 +49,8 @@ async function start(config: AppConfig): Promise<void> {
     authRepository: createAuthRepository(prisma),
     slaRepository: createSlaRepository(prisma),
     ticketRepository: createTicketRepository(prisma),
+    adminRepository: createAdminRepository(prisma),
+    reportRepository: createReportRepository(prisma),
   });
   const server = app.listen(config.port, HOST, () => {
     console.log(`API đang nghe tại http://${HOST}:${config.port}`);

@@ -1,6 +1,8 @@
 import express, { type Express, type RequestHandler } from "express";
 
 import type { AuthConfig } from "./config/auth-env.js";
+import { createAdminRouter } from "./modules/admin/admin.routes.js";
+import type { AdminRepository } from "./modules/admin/admin.repository.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import type { AuthRepository } from "./modules/auth/auth.repository.js";
 import { healthRouter } from "./modules/health/health.routes.js";
@@ -9,6 +11,8 @@ import { createSlaRouter } from "./modules/sla/sla.routes.js";
 import type { TicketRepository } from "./modules/tickets/ticket.repository.js";
 import { createConversationRouter } from "./modules/tickets/conversation.routes.js";
 import { createNotificationRouter } from "./modules/tickets/notification.routes.js";
+import { createReportRouter } from "./modules/reports/report.routes.js";
+import type { ReportRepository } from "./modules/reports/report.repository.js";
 import { createMeRouter, createTicketRouter } from "./modules/tickets/ticket.routes.js";
 import { errorHandler, notFoundHandler } from "./shared/error-handler.js";
 import { assignRequestId } from "./shared/request-id.js";
@@ -18,6 +22,9 @@ export interface AppDeps {
   authRepository: AuthRepository;
   slaRepository: SlaRepository;
   ticketRepository: TicketRepository;
+  // Tùy chọn để test cũ không phải khai báo. main.ts luôn truyền cả hai.
+  adminRepository?: AdminRepository;
+  reportRepository?: ReportRepository;
   now?: () => Date;
 }
 
@@ -88,6 +95,28 @@ export function createApp(deps: AppDeps): Express {
       ...(deps.now && { now: deps.now }),
     }),
   );
+  if (deps.adminRepository) {
+    app.use(
+      "/api/v1/admin",
+      createAdminRouter({
+        config: deps.authConfig,
+        findAccount: deps.authRepository.findAccount,
+        repository: deps.adminRepository,
+        ...(deps.now && { now: deps.now }),
+      }),
+    );
+  }
+  if (deps.reportRepository) {
+    app.use(
+      "/api/v1/reports",
+      createReportRouter({
+        config: deps.authConfig,
+        findAccount: deps.authRepository.findAccount,
+        repository: deps.reportRepository,
+        ...(deps.now && { now: deps.now }),
+      }),
+    );
+  }
   app.use(notFoundHandler);
   app.use(errorHandler);
 
