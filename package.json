@@ -1,0 +1,16 @@
+{
+  "name": "helpdesk-sla-ticketing-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A full-stack portfolio project for managing IT support requests, ticket assignment, customer communication, service-level agreements (SLAs), and operational audit history.",
+  "license": "ISC",
+  "scripts": {
+    "server:install": "npm --prefix server ci --ignore-scripts",
+    "client:install": "npm --prefix client ci",
+    "server:dev": "npm --prefix server run dev",
+    "server:dev:demo": "npm --prefix server run dev:demo",
+    "client:dev": "npm --prefix client run dev",
+    "server:test": "npm --prefix server test",
+    "client:test": "npm --prefix client test"
+  }
+}
