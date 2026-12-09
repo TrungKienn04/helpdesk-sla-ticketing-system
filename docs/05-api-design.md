@@ -22,10 +22,17 @@ Xem [kiểu dữ liệu dùng chung](#10-kiểu-dữ-liệu-dùng-chung-cho-fron
 | `GET /health`      | Công khai   | `200` với `data.status = "ok"` khi API hoạt động.                                                                                                                                   |
 | `POST /auth/login` | Công khai   | `{ email, password }` → `200` với `data: { accessToken, tokenType, expiresIn, user }`. `tokenType` là `Bearer`, `expiresIn` tính bằng giây. `user` gồm `id, fullName, email, role`. |
 | `GET /auth/me`     | Đã xác thực | `200` với thông tin tài khoản hiện tại, cùng cấu trúc `user` của đăng nhập.                                                                                                         |
+| `PATCH /auth/me` | Đã xác thực | `{ fullName }` → `200` với `Success<User>` đã cập nhật. |
+| `POST /auth/change-password` | Đã xác thực | `{ currentPassword, newPassword }` → `200` với `data: { reauthenticationRequired: true }`. |
 
 - Client gửi `Authorization: Bearer <accessToken>` trên mọi endpoint cần xác thực. Backend kiểm tra chữ ký, thuật toán được cấu hình, thời hạn, issuer và audience. Danh tính lấy từ `sub` đã xác minh. Vai trò và trạng thái hoạt động được đọc từ tài khoản hiện tại.
 - Login dùng bản băm mật khẩu và giới hạn số lần thử. Email sai, mật khẩu sai hoặc tài khoản không hoạt động trả cùng lỗi `INVALID_CREDENTIALS`. Kết quả đăng nhập và dữ liệu theo tài khoản dùng `Cache-Control: no-store`.
 - MVP dùng access token có thời hạn. Khi token hết hạn, người dùng đăng nhập lại. Key ký JWT chỉ ở backend.
+- Cấp tài khoản qua `POST /admin/users` là thao tác của Admin. MVP không có API tự đăng ký công khai. Demo dùng tài khoản seed trong lúc API quản trị tài khoản chưa triển khai.
+- Đăng xuất là thao tác phía client. Xóa access token và dữ liệu theo tài khoản, bỏ qua response đến muộn thuộc phiên cũ rồi chuyển về đăng nhập. MVP không có endpoint logout hay ghi thay đổi phiên xuống DB khi đăng xuất. Token đã cấp vẫn được kiểm theo thời hạn, trạng thái tài khoản và `authVersion`.
+- Customer, Agent và Admin đang hoạt động có thể gọi hai endpoint tự phục vụ của Account settings. Server lấy tài khoản đích từ `sub`, chỉ chấp nhận đúng các trường body được liệt kê. Email, vai trò và trạng thái chỉ đọc qua nhóm endpoint này. Áp dụng `Cache-Control: no-store` cho phản hồi liên quan tài khoản.
+- Access token có claim số nguyên không âm `authVersion`. Sau khi xác minh JWT, backend đối chiếu claim với `users.auth_version` của tài khoản hiện tại. Claim thiếu, sai kiểu hoặc không khớp trả `401 INVALID_TOKEN`. Theo hợp đồng cập nhật, đổi tên hiển thị ghi `fullName` và tăng phiên bản trong một lần cập nhật có điều kiện trên tài khoản đang hoạt động và phiên bản đã xác minh. Sau thành công, token cũ mất hiệu lực. Client xóa phiên và dữ liệu theo tài khoản rồi chuyển về đăng nhập.
+- Đổi mật khẩu dùng mật khẩu hiện tại để xác nhận và cùng chính sách mật khẩu mới với tạo tài khoản. Cập nhật bản băm và tăng phiên bản trong một lần ghi có điều kiện theo docs/04 §4.1. Khi thành công mọi token phiên bản cũ mất hiệu lực. Frontend xóa phiên và dữ liệu theo tài khoản, rồi chuyển về đăng nhập. API không phát token mới trong phản hồi đổi mật khẩu. Giới hạn số lần thử và không ghi mật khẩu hoặc bản băm vào log hay dữ liệu trả về.
 - Customer chỉ đọc ticket mình gửi, phản hồi công khai, sự kiện được phép và thông báo gửi cho mình. Agent đọc không đồng nghĩa có quyền xử lý. Admin có quyền quản trị trong phạm vi workflow.
 - Để áp dụng quyền đọc Agent cho demo, danh sách và chi tiết ticket bao gồm ticket được giao cho chính Agent và ticket `ACCEPTED/OPEN` chưa có người phụ trách để đăng ký nhận. Trước khi có phân công, Agent chỉ thấy dữ liệu cần để chọn việc, gồm tiêu đề, mô tả, Priority và trạng thái xử lý. Nội dung trao đổi và lịch sử của ticket chưa giao chỉ dành cho Customer sở hữu và Admin. Admin xem toàn bộ hàng đợi xét duyệt.
 - Backend kiểm tra quyền trên tài nguyên cha trước khi trả tin nhắn, sự kiện hoặc yêu cầu đăng ký. Claim phải thuộc đúng ticket trong URL. Customer ngoài phạm vi ticket và người dùng ngoài phạm vi thông báo nhận cùng `404` như tài nguyên không tồn tại. Ticket không tồn tại hoặc ngoài phạm vi đọc của người gọi trả `404`, cho cả đọc và thao tác. Thấy được ticket nhưng thiếu quyền thao tác trả `403`. Sai vai trò của endpoint bị chặn `403` trước khi tra tài nguyên.
@@ -81,11 +88,12 @@ Ví dụ trả lỗi khi mã dự án không có trong phạm vi của Customer 
 }
 ```
 
-- Backend tính trước năm lựa chọn `−20%`, `−10%`, `0%`, `+10%` và `+20%` riêng cho mỗi mốc từ policy đang hoạt động của Priority. Giá trị được làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Khi nhận ticket, kiểm tra số phút thực tế theo tập lựa chọn hiện hành. Nếu cấu hình đổi khiến giá trị trên form không còn hợp lệ, trả `SLA_OPTION_INVALID` để giao diện tải lại lựa chọn.
+- Backend trả 41 mức theo thứ tự từ `−20%` đến `+20%` với bước `1%` riêng cho mỗi mốc, trong đó `0%` là mặc định. Giá trị được làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút giảm 10% thành 14 phút và 60 phút tăng 13% thành 68 phút. Giữ đủ 41 mục trong mỗi danh sách dù một số mức cho cùng `targetMinutes` sau làm tròn.
+- Body tạo ticket tiếp tục nhận hai số phút nguyên. Trong giao dịch tạo ticket, backend kiểm tra từng số phút theo tập lựa chọn hiện hành của đúng mốc. Nếu thiếu cấu hình hoạt động hoặc thay đổi cấu hình khiến số phút đề xuất hết hợp lệ, trả `422 SLA_OPTION_INVALID` và không tạo ticket. Giao diện giữ nội dung đã nhập, tải lại lựa chọn và để Customer xác nhận lại.
 - Tạo ticket tra theo `projects.code` và `projects.customer_id` của Customer đã xác thực. Dự án phải đã bàn giao, có chính sách hỗ trợ đang hoạt động và còn hạn nếu chính sách quy định số ngày bảo hành tính từ lúc bàn giao. Sau khi kiểm tra mới lưu `projects.id` vào `tickets.project_id`. Admin đánh giá nội dung sự cố ở bước xét duyệt.
 - Ticket mới, bản ghi đề xuất `ticket_intake_reviews` và sự kiện `TICKET_CREATED` được ghi trong cùng giao dịch. `intakeStatus` là `PENDING_REVIEW`. `processingStatus`, `priority` chính thức, `assignedAgentId`, `acceptedAt` và hai mốc chính thức chưa có giá trị. Chưa tạo chu kỳ SLA.
 - Phần chung của ticket gồm `id, subject, intakeStatus, processingStatus, priority, createdAt, updatedAt`. Phần chi tiết theo quyền có thể gồm `description`, thông tin dự án được công bố, `acceptedAt`, `review` và `sla`. `review` gồm Priority và số phút đề xuất, giá trị chính thức, thời điểm quyết định, lý do điều chỉnh hoặc từ chối. Admin có thêm thông tin người xét duyệt và người phụ trách dành cho vận hành.
-- `sla` là danh sách các chu kỳ được phép xem. Mỗi chu kỳ trả `type, status, targetMinutes, startedAt, dueAt, completedAt, breachedAt`. Chu kỳ Resolution đang chờ có thể trả thêm `pausedAt` từ khoảng tạm dừng đang mở. Khi chưa được chấp nhận, danh sách SLA rỗng. Ticket `CLOSED` vẫn xem được theo quyền.
+- `sla` là danh sách các chu kỳ được phép xem. Mỗi chu kỳ trả `type, status, targetMinutes, startedAt, dueAt, completedAt, breachedAt`. Chu kỳ Resolution đang chờ có thể trả thêm `pausedAt` từ khoảng tạm dừng đang mở. `GET` không ghi dữ liệu và tính `status` hiệu lực tại thời điểm đọc: chu kỳ `ACTIVE` chưa hoàn tất đã quá `dueAt` được trả là `BREACHED` dù `breachedAt` vẫn `null` cho đến khi hệ thống ghi nhận vi phạm. Frontend dựa vào `status` để hiển thị và không giả định `BREACHED` luôn đi kèm `breachedAt`. Chu kỳ `PAUSED` không bị tính quá hạn. Khi chưa được chấp nhận, danh sách SLA rỗng. Ticket `CLOSED` vẫn xem được theo quyền.
 
 ## 5. Admin xét duyệt và phân công ban đầu
 
@@ -100,7 +108,7 @@ Ví dụ trả lỗi khi mã dự án không có trong phạm vi của Customer 
 | `POST /tickets/{ticketId}/claim-requests/{claimId}/reject`  | Admin                | `{ decisionReason }` bắt buộc → `200` với yêu cầu `REJECTED`.                                                                                                               |
 | `POST /tickets/{ticketId}/assignment`                       | Admin                | `{ agentId, reason? }` → `201` với thông tin phân công ban đầu.                                                                                                     |
 
-- **Chấp nhận.** Chỉ từ `PENDING_REVIEW`. Admin chọn `PROPOSED` hoặc `DEFAULT` cho `slaDecision`. Với `PROPOSED`, đề xuất được giữ nếu Priority không đổi và các giá trị vẫn hợp lệ. Nếu chọn `DEFAULT`, đổi Priority hoặc đề xuất hết hợp lệ, server dùng cặp mốc mặc định hiện hành của Priority cuối cùng. Nếu giá trị cuối khác đề xuất, yêu cầu `adjustmentReason`. Thiếu lý do trả `422` và giữ nguyên trạng thái. API trả giá trị thực tế đã áp dụng để giao diện hiển thị đúng.
+- **Chấp nhận.** Chỉ từ `PENDING_REVIEW`. Admin chọn `PROPOSED` hoặc `DEFAULT` cho `slaDecision`. Trong giao dịch, backend đọc cấu hình hoạt động của Priority cuối. Với `PROPOSED`, giữ đề xuất khi Priority không đổi và cả hai số phút vẫn thuộc tập lựa chọn hiện hành tương ứng. Nếu chọn `DEFAULT`, đổi Priority hoặc đề xuất hết hợp lệ, dùng cặp mặc định của Priority cuối. Nếu giá trị cuối khác đề xuất, yêu cầu `adjustmentReason`. Thiếu lý do hoặc thiếu cấu hình hoạt động trả `422 VALIDATION_ERROR`, giữ `PENDING_REVIEW` và không tạo SLA. API trả giá trị thực tế đã áp dụng để giao diện hiển thị đúng.
 - Cùng giao dịch chấp nhận, lưu Priority và thời lượng chính thức, `acceptedAt`, trạng thái `ACCEPTED/OPEN`, quyết định, sự kiện và thông báo cho Customer. Tạo hai chu kỳ `FIRST_RESPONSE` và `RESOLUTION` với cùng thời điểm bắt đầu. Hai SLA chạy từ lúc chấp nhận, kể cả khi chưa phân công.
 - **Từ chối.** Chỉ từ `PENDING_REVIEW`. Lưu lý do, người duyệt, thời điểm, sự kiện và thông báo Customer cùng giao dịch. Ticket vẫn truy cập được theo quyền, giữ `processingStatus = null` và không tạo chu kỳ SLA.
 - **Đăng ký và phân công.** Chỉ ticket `ACCEPTED/OPEN` chưa có người phụ trách. Agent đang hoạt động chỉ có một claim `PENDING` trên cùng một ticket tại một thời điểm. Xử lý yêu cầu lặp lại trả `CLAIM_ALREADY_PENDING`. Claim đang chờ không cấp quyền xử lý. Phạm vi đọc của Agent được xác định khi server tiếp nhận yêu cầu. Ticket không tồn tại hoặc ngoài phạm vi trả `404`. Ticket trong phạm vi lúc tiếp nhận nhưng được yêu cầu khác phân công trước, hoặc chính Agent đã phụ trách, trả `409 ALREADY_ASSIGNED`. Các điều kiện có thể đổi được kiểm lại trong giao dịch bằng khóa hoặc cập nhật có điều kiện. Lần kiểm khi tiếp nhận không đủ để cho phép ghi.
@@ -143,7 +151,16 @@ Các thao tác chuyển trạng thái trả `data: { ticketId, processingStatus,
 
 Thông báo trả `id, eventType, title, body, ticketId, readAt, createdAt`. Giao diện dùng `ticketId` để mở chi tiết. Backend lọc quyền trước khi gửi liên kết hay nội dung ticket. Chỉ mục đọc theo người nhận hỗ trợ truy vấn danh sách và chưa đọc. Khi người nhận không còn quyền xem ticket, trả `ticketId = null`. ID được trả lại nếu quyền được khôi phục, dữ liệu đã lưu giữ nguyên.
 
-Thông báo bắt buộc cho Customer gồm chấp nhận, từ chối, cần bổ sung và hoàn tất khi đóng. Thông báo chấp nhận ghi giá trị chính thức. Khi có điều chỉnh, `body` nêu giá trị đề xuất, giá trị chính thức và lý do. `payload` chỉ dùng nội bộ. Thông báo từ chối ghi lý do. Bước `RESOLVED` cho phép xem tóm tắt trên ticket, còn thông báo hoàn tất được tạo ở `CLOSED`.
+Thông báo bắt buộc cho Customer gồm chấp nhận, từ chối, cần bổ sung (`INFO_REQUESTED`) và hoàn tất khi đóng (`TICKET_CLOSED`). Thông báo chấp nhận ghi giá trị chính thức. Khi có điều chỉnh, `body` nêu giá trị đề xuất, giá trị chính thức và lý do. `payload` chỉ dùng nội bộ. Thông báo từ chối ghi lý do. Bước `RESOLVED` cho phép xem tóm tắt trên ticket, còn thông báo hoàn tất được tạo ở `CLOSED`.
+
+Hai thông báo của luồng xử lý dùng nội dung cố định, không chép lời nhắn hay tóm tắt của Agent. Cả hai ghi cùng giao dịch với thao tác và chỉ gửi cho Customer gửi ticket:
+
+| `eventType`      | Thời điểm                                   | `title`                                | `body`                                                                       |
+| ---------------- | ------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------- |
+| `INFO_REQUESTED` | Agent đưa ticket vào `WAITING_FOR_CUSTOMER` | `Yêu cầu hỗ trợ cần bổ sung thông tin` | `Ticket #<id> cần bạn bổ sung thông tin. Vui lòng xem lời nhắn trên ticket.` |
+| `TICKET_CLOSED`  | Admin đóng ticket từ `RESOLVED`             | `Ticket đã đóng`                       | `Ticket #<id> đã được xử lý xong. Xem tóm tắt trong ticket.`                 |
+
+`<id>` là `ticketId`. Customer đọc lời nhắn hoặc tóm tắt qua `GET /tickets/{ticketId}/messages`. Thông báo không trả `payload`. Nếu người nhận không còn quyền xem ticket, `ticketId` là `null` còn `title` và `body` giữ nguyên.
 
 Khi Admin từ chối claim, Agent gửi yêu cầu nhận thông báo. Claim bị `CANCELLED` do phân công không tạo thông báo, Agent xem kết quả qua danh sách yêu cầu của mình. Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Các thông báo bắt buộc này được ghi trong cùng giao dịch với quyết định. Thông báo từ chối claim dùng `eventType` `CLAIM_REJECTED` với câu chung, không chép `decisionReason`, tiêu đề hoặc mô tả ticket. Agent xem lý do qua `GET /me/claim-requests`. Thông báo `TICKET_ASSIGNED` cũng không chép tiêu đề hoặc mô tả ticket.
 
@@ -171,6 +188,7 @@ Các endpoint dưới đây thuộc hợp đồng quản trị cơ bản. Dữ l
 - Mọi danh sách dài áp dụng phân trang mục 1. API cập nhật trả `200` với tài nguyên đã lưu. ID và tên trường theo mục 1, các giá trị vai trò và trạng thái theo file 04. Cột cho phép `null` có thể nhận `null` để xóa giá trị tùy chọn.
 - Kiểm tra Customer của dự án, khóa ngoại, mã dự án và email duy nhất. Khi thay cặp SLA mặc định, duy trì đúng một cấu hình đang hoạt động cho mỗi Priority được hỗ trợ và giữ tham chiếu lịch sử. Mỗi lần thay đổi nghiệp vụ quản trị cần lưu vết qua `audit_logs`. Phép tính SLA của ticket đã chấp nhận dùng số phút đã lưu trên ticket.
 - Phạm vi đọc báo cáo không rộng hơn quyền trên các ticket liên quan. Kết quả kiểm toán loại bỏ bí mật, bản băm mật khẩu và dữ liệu cá nhân không cần thiết.
+- Admin Overview và Agent My report dùng các số liệu trả về từ hai endpoint báo cáo. Giữ nhóm xét duyệt và nhóm xử lý riêng khi hiển thị. Agent chỉ thấy số liệu ticket mình phụ trách.
 
 ## 9. Đối chiếu giao dịch và kiểm thử
 
@@ -250,7 +268,7 @@ type Targets = {
   resolutionTargetMinutes: Minutes;
 };
 type SlaOption = {
-  adjustmentPercent: -20 | -10 | 0 | 10 | 20;
+  adjustmentPercent: number; // Số nguyên từ -20 đến 20.
   targetMinutes: Minutes;
 };
 type SlaOptions = {
@@ -513,6 +531,32 @@ GET /api/v1/auth/me
 Authorization: Bearer <accessToken>
 ```
 
+#### 3a. `PATCH /auth/me`
+
+**Quyền** Customer, Agent hoặc Admin đang hoạt động, chỉ trên tài khoản hiện tại.
+
+| Thành phần | Hợp đồng |
+| --- | --- |
+| Path params / Query | — |
+| Body | `fullName: string` bắt buộc. Bỏ khoảng trắng ở hai đầu, sau đó tên phải có từ 1 đến 150 ký tự. |
+| Thành công | `200` với `Success<User>`, giữ cấu trúc `id, fullName, email, role`. Client yêu cầu đăng nhập lại sau `200`. Response không cấp token mới. |
+| Lỗi chính | `401 AUTH_REQUIRED` hoặc `INVALID_TOKEN`, `422 VALIDATION_ERROR` nếu tên không hợp lệ hoặc có trường ngoài hợp đồng. |
+
+Nếu ghi có điều kiện thất bại do phiên bản hoặc trạng thái tài khoản đã đổi, trả `401 INVALID_TOKEN` và giữ nguyên tên. Đổi tên thành công tăng `authVersion` đúng một lần nên token cũ mất hiệu lực, giống đổi mật khẩu, và người dùng đăng nhập lại bằng mật khẩu hiện tại. Backend đã triển khai và kiểm trên MySQL `helpdesk_test`.
+
+#### 3b. `POST /auth/change-password`
+
+**Quyền** Customer, Agent hoặc Admin đang hoạt động, chỉ trên tài khoản hiện tại.
+
+| Thành phần | Hợp đồng |
+| --- | --- |
+| Path params / Query | — |
+| Body | `currentPassword: string` và `newPassword: string` bắt buộc. Giữ nguyên chuỗi khi xác minh và băm. Ô xác nhận mật khẩu mới được kiểm ở UI. |
+| Thành công | `200` với `{ "data": { "reauthenticationRequired": true } }` sau khi đã lưu. |
+| Lỗi chính | `401 AUTH_REQUIRED` hoặc `INVALID_TOKEN`, `422 VALIDATION_ERROR` nếu mật khẩu hiện tại sai, mật khẩu mới không hợp lệ hoặc có trường ngoài hợp đồng. `429 RATE_LIMITED` khi vượt giới hạn thử. |
+
+Với mật khẩu hiện tại sai, `error.details` chỉ định trường `currentPassword` để form hiện lỗi đúng ô. Nếu ghi có điều kiện thất bại do phiên bản hoặc trạng thái tài khoản đã đổi, trả `401 INVALID_TOKEN` và không cập nhật mật khẩu. Các ca nghiệm thu gồm cả ba vai trò, tài khoản vô hiệu hóa, body cố sửa email hoặc role, mật khẩu sai, token cũ bị từ chối sau đổi mật khẩu và hai yêu cầu đổi đồng thời.
+
 ### 11.2 Khởi tạo và đọc ticket
 
 #### 4. `GET /sla-options`
@@ -631,7 +675,7 @@ Authorization: Bearer <accessToken>
 | Query       | —                                                                                                                                                                                                                                              |
 | Body        | `priority: Priority` và `slaDecision: "PROPOSED" hoặc "DEFAULT"` bắt buộc. `adjustmentReason?: string` bắt buộc khi Priority hoặc phút SLA chính thức khác đề xuất. Server có thể áp dụng mặc định theo mục 5 kể cả khi client gửi `PROPOSED`. |
 | Thành công  | `200` với `Success<AdminTicketDetail>` ở ACCEPTED/OPEN với hai chu kỳ SLA.                                                                                                                                                                     |
-| Lỗi chính   | 409 STATE_CONFLICT nếu đã xét duyệt, 422 VALIDATION_ERROR nếu thiếu lý do khi giá trị đổi hoặc yêu cầu chưa đủ điều kiện chấp nhận.                                                                                                            |
+| Lỗi chính   | 409 STATE_CONFLICT nếu đã xét duyệt, 422 VALIDATION_ERROR nếu thiếu lý do khi giá trị đổi, Priority cuối thiếu cấu hình SLA đang hoạt động hoặc yêu cầu chưa đủ điều kiện chấp nhận. |
 
 ```http
 POST /api/v1/tickets/104/accept
@@ -1306,48 +1350,90 @@ HTTP `200`
     },
     "options": {
       "firstResponseMinutes": [
-        {
-          "adjustmentPercent": -20,
-          "targetMinutes": 48
-        },
-        {
-          "adjustmentPercent": -10,
-          "targetMinutes": 54
-        },
-        {
-          "adjustmentPercent": 0,
-          "targetMinutes": 60
-        },
-        {
-          "adjustmentPercent": 10,
-          "targetMinutes": 66
-        },
-        {
-          "adjustmentPercent": 20,
-          "targetMinutes": 72
-        }
+        { "adjustmentPercent": -20, "targetMinutes": 48 },
+        { "adjustmentPercent": -19, "targetMinutes": 49 },
+        { "adjustmentPercent": -18, "targetMinutes": 49 },
+        { "adjustmentPercent": -17, "targetMinutes": 50 },
+        { "adjustmentPercent": -16, "targetMinutes": 50 },
+        { "adjustmentPercent": -15, "targetMinutes": 51 },
+        { "adjustmentPercent": -14, "targetMinutes": 52 },
+        { "adjustmentPercent": -13, "targetMinutes": 52 },
+        { "adjustmentPercent": -12, "targetMinutes": 53 },
+        { "adjustmentPercent": -11, "targetMinutes": 53 },
+        { "adjustmentPercent": -10, "targetMinutes": 54 },
+        { "adjustmentPercent": -9, "targetMinutes": 55 },
+        { "adjustmentPercent": -8, "targetMinutes": 55 },
+        { "adjustmentPercent": -7, "targetMinutes": 56 },
+        { "adjustmentPercent": -6, "targetMinutes": 56 },
+        { "adjustmentPercent": -5, "targetMinutes": 57 },
+        { "adjustmentPercent": -4, "targetMinutes": 58 },
+        { "adjustmentPercent": -3, "targetMinutes": 58 },
+        { "adjustmentPercent": -2, "targetMinutes": 59 },
+        { "adjustmentPercent": -1, "targetMinutes": 59 },
+        { "adjustmentPercent": 0, "targetMinutes": 60 },
+        { "adjustmentPercent": 1, "targetMinutes": 61 },
+        { "adjustmentPercent": 2, "targetMinutes": 61 },
+        { "adjustmentPercent": 3, "targetMinutes": 62 },
+        { "adjustmentPercent": 4, "targetMinutes": 62 },
+        { "adjustmentPercent": 5, "targetMinutes": 63 },
+        { "adjustmentPercent": 6, "targetMinutes": 64 },
+        { "adjustmentPercent": 7, "targetMinutes": 64 },
+        { "adjustmentPercent": 8, "targetMinutes": 65 },
+        { "adjustmentPercent": 9, "targetMinutes": 65 },
+        { "adjustmentPercent": 10, "targetMinutes": 66 },
+        { "adjustmentPercent": 11, "targetMinutes": 67 },
+        { "adjustmentPercent": 12, "targetMinutes": 67 },
+        { "adjustmentPercent": 13, "targetMinutes": 68 },
+        { "adjustmentPercent": 14, "targetMinutes": 68 },
+        { "adjustmentPercent": 15, "targetMinutes": 69 },
+        { "adjustmentPercent": 16, "targetMinutes": 70 },
+        { "adjustmentPercent": 17, "targetMinutes": 70 },
+        { "adjustmentPercent": 18, "targetMinutes": 71 },
+        { "adjustmentPercent": 19, "targetMinutes": 71 },
+        { "adjustmentPercent": 20, "targetMinutes": 72 }
       ],
       "resolutionMinutes": [
-        {
-          "adjustmentPercent": -20,
-          "targetMinutes": 384
-        },
-        {
-          "adjustmentPercent": -10,
-          "targetMinutes": 432
-        },
-        {
-          "adjustmentPercent": 0,
-          "targetMinutes": 480
-        },
-        {
-          "adjustmentPercent": 10,
-          "targetMinutes": 528
-        },
-        {
-          "adjustmentPercent": 20,
-          "targetMinutes": 576
-        }
+        { "adjustmentPercent": -20, "targetMinutes": 384 },
+        { "adjustmentPercent": -19, "targetMinutes": 389 },
+        { "adjustmentPercent": -18, "targetMinutes": 394 },
+        { "adjustmentPercent": -17, "targetMinutes": 398 },
+        { "adjustmentPercent": -16, "targetMinutes": 403 },
+        { "adjustmentPercent": -15, "targetMinutes": 408 },
+        { "adjustmentPercent": -14, "targetMinutes": 413 },
+        { "adjustmentPercent": -13, "targetMinutes": 418 },
+        { "adjustmentPercent": -12, "targetMinutes": 422 },
+        { "adjustmentPercent": -11, "targetMinutes": 427 },
+        { "adjustmentPercent": -10, "targetMinutes": 432 },
+        { "adjustmentPercent": -9, "targetMinutes": 437 },
+        { "adjustmentPercent": -8, "targetMinutes": 442 },
+        { "adjustmentPercent": -7, "targetMinutes": 446 },
+        { "adjustmentPercent": -6, "targetMinutes": 451 },
+        { "adjustmentPercent": -5, "targetMinutes": 456 },
+        { "adjustmentPercent": -4, "targetMinutes": 461 },
+        { "adjustmentPercent": -3, "targetMinutes": 466 },
+        { "adjustmentPercent": -2, "targetMinutes": 470 },
+        { "adjustmentPercent": -1, "targetMinutes": 475 },
+        { "adjustmentPercent": 0, "targetMinutes": 480 },
+        { "adjustmentPercent": 1, "targetMinutes": 485 },
+        { "adjustmentPercent": 2, "targetMinutes": 490 },
+        { "adjustmentPercent": 3, "targetMinutes": 494 },
+        { "adjustmentPercent": 4, "targetMinutes": 499 },
+        { "adjustmentPercent": 5, "targetMinutes": 504 },
+        { "adjustmentPercent": 6, "targetMinutes": 509 },
+        { "adjustmentPercent": 7, "targetMinutes": 514 },
+        { "adjustmentPercent": 8, "targetMinutes": 518 },
+        { "adjustmentPercent": 9, "targetMinutes": 523 },
+        { "adjustmentPercent": 10, "targetMinutes": 528 },
+        { "adjustmentPercent": 11, "targetMinutes": 533 },
+        { "adjustmentPercent": 12, "targetMinutes": 538 },
+        { "adjustmentPercent": 13, "targetMinutes": 542 },
+        { "adjustmentPercent": 14, "targetMinutes": 547 },
+        { "adjustmentPercent": 15, "targetMinutes": 552 },
+        { "adjustmentPercent": 16, "targetMinutes": 557 },
+        { "adjustmentPercent": 17, "targetMinutes": 562 },
+        { "adjustmentPercent": 18, "targetMinutes": 566 },
+        { "adjustmentPercent": 19, "targetMinutes": 571 },
+        { "adjustmentPercent": 20, "targetMinutes": 576 }
       ]
     }
   }

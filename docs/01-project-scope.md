@@ -35,7 +35,7 @@ MVP hướng đến các mục tiêu nghiệp vụ và kỹ thuật sau:
 
 - Tạo và theo dõi ticket của mình. Khi tạo ticket, Customer nhập mã dự án đã được công ty cấp.
 - Đề xuất mức độ ưu tiên (Priority) khi tạo ticket.
-- Xem hai mốc SLA mặc định ứng với Priority đã chọn. Với mỗi mốc, Customer có thể giữ nguyên hoặc đề xuất tăng, giảm 10% hoặc 20%.
+- Xem hai mốc SLA mặc định ứng với Priority đã chọn. Với mỗi mốc, Customer có thể giữ nguyên ở `0%` hoặc đề xuất tăng, giảm từng `1%` đến `20%`.
 - Xem quyết định xét duyệt của Admin, các giá trị áp dụng chính thức và lý do điều chỉnh nếu có.
 - Thêm bình luận công khai vào ticket của mình theo quy trình.
 - Xem thông báo trong ứng dụng, kết quả xử lý công khai và thông tin SLA được phép trên ticket của mình.
@@ -73,8 +73,11 @@ Các thao tác của Admin phải tuân theo quy trình và được ghi nhận 
 ### 4.1. Xác thực và quản lý người dùng
 
 - Xác thực cho ba vai trò Customer, Agent và Admin.
-- Admin có thẩm quyền quản lý người dùng và vai trò.
+- Admin cấp tài khoản và quản lý vai trò. MVP không có tự đăng ký công khai. Demo dùng tài khoản seed cho đến khi có API quản trị tài khoản.
 - Backend kiểm soát quyền truy cập.
+- Customer, Agent và Admin đang hoạt động có thể vào Account settings để xem email đăng nhập, tự đổi tên hiển thị và tự đổi mật khẩu của tài khoản hiện tại. Email chỉ đọc.
+- Người dùng đăng xuất bằng cách xóa phiên và dữ liệu theo tài khoản trên giao diện. Khi access token hết hạn, người dùng đăng nhập lại.
+- Đổi mật khẩu cần mật khẩu hiện tại. Sau khi đổi tên hiển thị hoặc mật khẩu thành công, các access token đã phát hành trước đó mất hiệu lực và người dùng đăng nhập lại.
 
 ### 4.2. Hồ sơ dự án được hỗ trợ và quản lý ticket
 
@@ -92,7 +95,7 @@ Các thao tác của Admin phải tuân theo quy trình và được ghi nhận 
 
 1. Customer đăng nhập, nhập mã dự án cần bảo trì hoặc sửa lỗi và chọn mức độ ưu tiên (Priority).
 2. Hệ thống hiển thị hai thời lượng mặc định do công ty quy định cho mức đó: thời hạn phản hồi đầu tiên (First Response SLA) và thời hạn xử lý xong (Resolution SLA).
-3. Với mỗi mốc, Customer chọn một trong năm mức `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tính các lựa chọn từ mốc mặc định của Priority, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`, rồi kiểm tra giá trị được gửi. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Hai mốc được chọn độc lập.
+3. Customer mở popover Priority để chọn mức ưu tiên rồi điều chỉnh hai mốc trong cùng popover. Mỗi mốc bắt đầu ở `0%` khi đổi Priority. Customer kéo thanh từ `−20%` đến `+20%` theo bước `1%` hoặc nhập giờ và phút để chọn thời lượng hợp lệ. Hai cách nhập đồng bộ và hai mốc được chọn độc lập. Khi bấm Apply, popover đóng và form hiện tóm tắt lựa chọn. Backend tính các lựa chọn theo [quy tắc SLA](03-workflow-and-sla.md#82-các-mốc-sla-do-customer-đề-xuất) và kiểm số phút được gửi.
 
 Khi Customer gửi yêu cầu hợp lệ:
 
@@ -186,13 +189,16 @@ Hoàn tất trước hoặc đúng thời hạn là đạt (`MET`). Quá hạn l
 
 ## 5. Tiêu chí nghiệm thu
 
+- Cả ba vai trò đang hoạt động có thể tự đổi tên hiển thị và mật khẩu. Backend xác định tài khoản từ phiên xác thực, từ chối các trường ngoài hợp đồng và giữ nguyên thông tin khi mật khẩu hiện tại sai. Sau mỗi lần đổi thành công, token cũ mất hiệu lực. Sau đổi tên, người dùng đăng nhập lại bằng mật khẩu hiện tại. Sau đổi mật khẩu, người dùng đăng nhập bằng mật khẩu mới và mật khẩu cũ bị từ chối nếu hai mật khẩu khác nhau.
+- Kiểm quyền cấp tài khoản của Admin, đăng nhập bằng tài khoản đang hoạt động và đăng xuất trên giao diện. Sau đăng xuất phải xóa token và dữ liệu theo tài khoản, kể cả khi request cũ trả về muộn.
 - Customer không thể truy cập ticket của Customer khác, kể cả khi thay ID trong yêu cầu API. Backend thực thi phân quyền.
 - Hồ sơ dự án cho biết mã duy nhất, khách hàng sở hữu, ngày hoàn thành, ngày bàn giao và chính sách hỗ trợ đang áp dụng. Backend chặn việc dùng mã dự án của khách hàng khác.
 - Khi tạo ticket, mã không tồn tại và mã thuộc khách hàng khác đều trả lỗi “Mã dự án không hợp lệ.” Nếu mã thuộc đúng khách hàng nhưng dự án không đủ điều kiện hỗ trợ, hệ thống báo rõ lý do này. Các trường hợp đó đều không tạo ticket.
 - Backend chặn dự án chưa bàn giao, chính sách hỗ trợ không hoạt động hoặc dự án đã hết hạn bảo hành theo chính sách có quy định thời hạn.
 - Ticket chỉ được tạo cho sản phẩm thuộc phạm vi hỗ trợ của Customer. Các yêu cầu sửa dự án do bên khác thực hiện và sự cố thiết bị vật lý không được chấp nhận vào quy trình xử lý.
 - Ticket mới ở `PENDING_REVIEW` trước khi có quyết định. Chỉ Admin có quyền chấp nhận hoặc từ chối. Từ chối phải ghi rõ lý do.
-- Khi Customer chọn Priority, hệ thống hiển thị đúng cặp mốc SLA mặc định và năm lựa chọn cho mỗi mốc. Backend từ chối giá trị ngoài các lựa chọn.
+- Khi Customer chọn Priority, hệ thống hiển thị đúng cặp mốc mặc định và 41 mức phần trăm cho mỗi mốc. Kiểm cả hai biên, mức giữa như `+13%`, trường hợp nhiều mức cho cùng số phút và số phút không thuộc tập hợp lệ. Backend từ chối đề xuất hết hợp lệ theo cấu hình hiện hành.
+- Admin thiết lập được cấu hình lần đầu cho Priority đã có trong hệ thống. Khi Priority cuối thiếu cấu hình đang hoạt động, Accept không thành công và ticket tiếp tục ở `PENDING_REVIEW`. Cập nhật cấu hình giữ nguyên snapshot và kết quả của ticket đã chấp nhận.
 - Admin có thể xác nhận đề xuất phù hợp. Nếu Admin bác đề xuất, đổi Priority hoặc đề xuất hết hợp lệ do đổi chính sách, hệ thống áp dụng cặp mốc mặc định hiện hành của Priority cuối cùng.
 - Mỗi điều chỉnh lưu giá trị ban đầu, giá trị chính thức, lý do, người thực hiện và thời điểm. Customer nhận thông báo trong ứng dụng ngay khi có quyết định hoặc điều chỉnh.
 - Hai SLA chỉ bắt đầu khi ticket được chấp nhận. Thời gian chờ xét duyệt được đo riêng.
@@ -219,6 +225,7 @@ Các tính năng sau được dự kiến phát triển sau khi quy trình cốt
 - Cập nhật thời gian thực qua WebSockets.
 - Email/SMS và tích hợp Slack, WhatsApp hoặc hệ thống bên ngoài.
 - Thông báo tự động qua email.
+- Tự đổi email đăng nhập và khôi phục mật khẩu qua email.
 - Tệp đính kèm.
 - Phân loại ticket bằng AI hoặc chatbot.
 - Kho kiến thức, khảo sát, chat trực tiếp và quy trình hỗ trợ đa kênh.

@@ -126,6 +126,7 @@ Lưu tất cả tài khoản có thể xác thực.
 | `full_name`     | `VARCHAR(150)`, bắt buộc           | Tên hiển thị.                                            |
 | `email`         | `VARCHAR(254)`, bắt buộc, duy nhất | Email đăng nhập, được chuẩn hóa nhất quán trước khi lưu. |
 | `password_hash` | `VARCHAR(255)`, bắt buộc           | Bản băm mật khẩu. Không lưu mật khẩu thô.                |
+| `auth_version`  | `INT UNSIGNED`, bắt buộc, mặc định `0` | Phiên bản xác thực cho access token. |
 | `role`          | Enum, bắt buộc                     | `CUSTOMER`, `AGENT` hoặc `ADMIN`.                        |
 | `status`        | Enum, bắt buộc                     | `ACTIVE` hoặc `INACTIVE`.                                |
 | `created_at`    | `DATETIME(3)`, bắt buộc            | Thời điểm tạo tài khoản.                                 |
@@ -144,6 +145,11 @@ Lưu tất cả tài khoản có thể xác thực.
 **Quy tắc**
 
 - Backend kiểm tra vai trò và trạng thái tài khoản trên mỗi thao tác cần bảo vệ.
+- Admin cấp tài khoản với email đã chuẩn hóa, vai trò được chỉ định, mật khẩu đã băm, trạng thái hoạt động và `auth_version = 0`. MVP không có tự đăng ký công khai.
+- Tự đổi tên hiển thị cập nhật `full_name` và tăng `auth_version` trong cùng một lần ghi có điều kiện trên tài khoản hiện tại đang hoạt động và phiên bản đã xác minh. `email` là định danh đăng nhập và chỉ đọc trong Account settings.
+- Đăng xuất trên giao diện không ghi DB hay thay đổi `auth_version`. Đổi tên hoặc mật khẩu thành công tăng phiên bản để vô hiệu token cũ.
+- Sau khi xác minh mật khẩu hiện tại, backend lưu bản băm Argon2id mới và tăng `auth_version` trong cùng thao tác cập nhật. Cập nhật có điều kiện trên tài khoản đang hoạt động và phiên bản đã xác minh. Nếu tài khoản hoặc phiên bản đã đổi trong lúc xử lý, thao tác thất bại và không ghi đè bản băm mới hơn.
+- Migration triển khai trường `auth_version` khởi tạo tài khoản hiện có ở `0`, giữ nguyên mật khẩu, vai trò, trạng thái và quan hệ hiện có. Token phát hành dùng phiên bản từ cùng bản ghi tài khoản đã xác minh mật khẩu. API bảo vệ kiểm phiên bản token theo [hợp đồng xác thực](05-api-design.md#2-xác-thực-và-quyền-truy-cập).
 - Chỉ Admin có quyền mới được quản lý vai trò người dùng.
 - Agent không hoạt động không thể nhận phân công mới hoặc đăng ký nhận ticket.
 - Giữ các tham chiếu lịch sử tới người dùng. Không xóa dây chuyền bản ghi người dùng đã được lịch sử ticket tham chiếu.
@@ -181,7 +187,8 @@ Lưu cặp mốc mặc định do công ty quy định cho từng Priority đư�
 
 - Hai mốc thời gian là số nguyên dương và phải nằm trong phạm vi nghiệp vụ cho phép.
 - Chỉ Admin được tạo, cập nhật, kích hoạt hoặc vô hiệu hóa chính sách.
-- Mỗi Priority được hỗ trợ có đúng một cặp mốc mặc định đang hoạt động. Với mỗi mốc, backend tính các lựa chọn `−20%`, `−10%`, mặc định, `+10%`, `+20%`, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Backend kiểm tra hai giá trị đề xuất độc lập.
+- Mỗi Priority có tối đa một cặp mốc mặc định đang hoạt động. Backend tính 41 mức theo bước `1%` từ `−20%` đến `+20%` theo [quy tắc SLA](03-workflow-and-sla.md#82-các-mốc-sla-do-customer-đề-xuất) và kiểm hai số phút đề xuất độc lập. Phần trăm dùng để sinh lựa chọn. Tăng số mức không cần migration, backfill hoặc tính lại giá trị ticket đã lưu.
+- Lưu ý triển khai: số phút sau điều chỉnh phải biểu diễn được ở các trường SLA liên quan. Một mốc mặc định gần giới hạn cột có thể vượt giới hạn sau khi tăng `20%`. Cần đối chiếu kiểu Prisma, kiểu cột và dữ liệu hiện có trước khi chốt cùng một giới hạn cho cấu hình, API và test. Giá trị trần cụ thể chờ duyệt riêng.
 - Vô hiệu hóa chính sách phải giữ bản ghi và các tham chiếu từ dữ liệu hiện có.
 - Ticket hiện có giữ số phút mục tiêu đã xác nhận, kể cả khi chính sách thay đổi hoặc bị vô hiệu hóa.
 
@@ -570,6 +577,9 @@ Lưu thông báo trong ứng dụng theo từng người dùng.
 - Khi Admin từ chối claim, tạo một thông báo `CLAIM_REJECTED` cho Agent gửi yêu cầu. Nội dung là câu chung, không chép `decisionReason`, tiêu đề hoặc mô tả ticket. Agent xem lý do qua `GET /me/claim-requests` theo quyền.
 - Phân công trực tiếp hoặc duyệt claim tạo đúng một thông báo `TICKET_ASSIGNED` cho Agent được giao, không có thông báo duyệt claim riêng. Nội dung không chép tiêu đề hoặc mô tả ticket.
 - Claim bị `CANCELLED` do phân công không tạo thông báo.
+- Khi Agent đưa ticket vào `WAITING_FOR_CUSTOMER`, tạo một thông báo `INFO_REQUESTED` cho Customer gửi ticket. Tiêu đề là `Yêu cầu hỗ trợ cần bổ sung thông tin`, nội dung là `Ticket #<id> cần bạn bổ sung thông tin. Vui lòng xem lời nhắn trên ticket.`. Không chép nội dung lời nhắn vào `title`, `body` hay `payload`. Customer đọc lời nhắn qua tin nhắn công khai của ticket.
+- Khi Admin đóng ticket, tạo một thông báo `TICKET_CLOSED` cho Customer gửi ticket. Tiêu đề là `Ticket đã đóng`, nội dung là `Ticket #<id> đã được xử lý xong. Xem tóm tắt trong ticket.`. Không chép tóm tắt của Agent vào `title`, `body` hay `payload`. Customer đọc tóm tắt qua tin nhắn công khai của ticket.
+- Hai loại `INFO_REQUESTED` và `TICKET_CLOSED` hiện lưu `payload = null`. `user_notifications.event_type` là nhóm hiển thị riêng, không trùng danh sách `ticket_events.event_type`: bước chờ Customer ghi sự kiện `STATUS_CHANGED`, không có sự kiện ticket `INFO_REQUESTED`.
 - Customer xem tóm tắt công khai ở `RESOLVED`. Thông báo hoàn tất được tạo ở `CLOSED` và dẫn đến ticket.
 - Khi quy trình yêu cầu chắc chắn có thông báo, việc tạo thông báo và ghi quyết định nghiệp vụ phải nằm trong cùng giao dịch.
 - Dữ liệu thông báo phục vụ hiển thị. Bản ghi xét duyệt, ticket và sự kiện là nguồn chính thức của trạng thái nghiệp vụ.
@@ -791,7 +801,7 @@ Trong cùng một giao dịch:
 
 1. Kiểm tra người dùng đã xác thực có quyền tạo ticket.
 2. Kiểm tra mã dự án bắt buộc và tra theo `projects.code` cùng `projects.customer_id` lấy từ danh tính Customer đã xác thực. Nếu không có kết quả trong phạm vi đó, trả lỗi mã dự án không hợp lệ. Nếu có kết quả, kiểm tra điều kiện hỗ trợ trước khi tiếp tục.
-3. Tìm chính sách đang hoạt động theo Priority đề xuất, kiểm tra từng mốc theo năm lựa chọn và lưu số phút Customer thực sự gửi.
+3. Tìm chính sách đang hoạt động theo Priority đề xuất, kiểm từng mốc theo tập số phút sinh từ 41 mức phần trăm và lưu số phút Customer thực sự gửi.
 4. Tạo ticket với `project_id` lấy từ bản ghi dự án đã kiểm tra và `intake_status = PENDING_REVIEW`. Để trạng thái xử lý và các trường vận hành chính thức là `null`.
 5. Tạo bản ghi `ticket_intake_reviews` theo quan hệ một-một.
 6. Tạo sự kiện `TICKET_CREATED` với quyền xem phù hợp.
@@ -806,7 +816,7 @@ Trong cùng một giao dịch:
 1. Khóa ticket và bản ghi xét duyệt hoặc dùng cơ chế tương đương để cập nhật tuần tự an toàn.
 2. Kiểm tra ticket vẫn ở `PENDING_REVIEW`.
 3. Kiểm tra sự cố thuộc phạm vi hỗ trợ của dự án, Priority cuối cùng và chính sách SLA áp dụng.
-4. Nếu giữ Priority và đề xuất vẫn hợp lệ, Admin có thể duyệt đề xuất. Nếu Admin bác đề xuất, đổi Priority hoặc đề xuất hết hợp lệ vì đổi chính sách, dùng cặp mặc định hiện hành của Priority cuối cùng. Lưu số phút xác nhận và ghi lý do nếu giá trị thay đổi.
+4. Đọc cấu hình hoạt động của Priority cuối trong giao dịch. Nếu thiếu cấu hình, dừng Accept trước khi ghi quyết định hoặc tạo SLA. Nếu giữ Priority và đề xuất vẫn hợp lệ, Admin có thể duyệt đề xuất. Nếu Admin bác đề xuất, đổi Priority hoặc đề xuất hết hợp lệ vì đổi chính sách, dùng cặp mặc định hiện hành của Priority cuối cùng. Lưu số phút xác nhận và ghi lý do nếu giá trị thay đổi.
 5. Ghi Priority, chính sách, cặp mốc chính thức, `accepted_at`, `intake_status = ACCEPTED` và trạng thái ban đầu `processing_status = OPEN`.
 6. Ghi Admin và thời điểm quyết định trong bản ghi xét duyệt.
 7. Ghi `INTAKE_ACCEPTED` hoặc `INTAKE_ADJUSTED` vào `ticket_events`, gồm đề xuất gốc, giá trị chính thức và giải thích điều chỉnh nếu có.
@@ -889,7 +899,7 @@ Trong cùng một giao dịch:
 1. Khóa ticket và kiểm tra Agent đang phụ trách. Ticket phải ở `IN_PROGRESS`.
 2. Kiểm tra nội dung yêu cầu bổ sung và thêm tin nhắn `PUBLIC` vào `ticket_messages`. Nếu đây là phản hồi hợp lệ đầu tiên, cập nhật First Response theo mục 8.11.
 3. Đặt trạng thái xử lý thành `WAITING_FOR_CUSTOMER` và mở một khoảng tạm dừng Resolution. Chu kỳ Resolution chuyển sang `PAUSED` nếu chưa vi phạm. Nếu đã quá hạn trước khi tạm dừng, ghi nhận hoặc giữ `BREACHED`.
-4. Tạo sự kiện trạng thái, tham chiếu lời nhắn công khai và tạo thông báo cho Customer gửi ticket.
+4. Tạo sự kiện trạng thái, tham chiếu lời nhắn công khai và tạo một thông báo `INFO_REQUESTED` cho Customer gửi ticket, liên kết đến ticket. Nội dung thông báo là câu chung, không chép lời nhắn.
 5. Commit giao dịch.
 
 ### 8.8 Agent chuyển ticket từ chờ về `IN_PROGRESS`
@@ -917,7 +927,7 @@ Trong cùng một giao dịch:
 
 1. Khóa ticket và kiểm tra người thao tác là Admin. Ticket phải ở `RESOLVED` và có tóm tắt xử lý công khai.
 2. Đặt trạng thái là `CLOSED`, tạo sự kiện `TICKET_CLOSED` với thời điểm đóng và giữ nguyên kết quả SLA.
-3. Tạo thông báo trong ứng dụng cho Customer đã gửi ticket, liên kết đến ticket để xem kết quả.
+3. Tạo một thông báo `TICKET_CLOSED` cho Customer đã gửi ticket, liên kết đến ticket để xem kết quả. Nội dung là câu chung, không chép tóm tắt xử lý.
 4. Commit giao dịch. Giữ nguyên bản ghi ticket và lịch sử liên quan.
 
 ### 8.11 Ghi nhận phản hồi công khai đầu tiên
@@ -1009,7 +1019,7 @@ Trước khi triển khai Prisma schema và migration cơ sở dữ liệu, xác
 - [ ] Mọi giá trị enum khớp với ba tài liệu nghiệp vụ.
 - [ ] Ticket mới được tạo cùng bản ghi xét duyệt trong một giao dịch.
 - [ ] Backend kiểm tra mã dự án theo danh tính Customer đã xác thực và điều kiện hỗ trợ trước khi lưu `project_id`. Mã không tồn tại và mã thuộc Customer khác được xử lý như nhau.
-- [ ] Mỗi Priority được hỗ trợ có một cặp mốc mặc định đang hoạt động. Bản ghi đề xuất và bản ghi chính thức giữ số phút thực tế được gửi và xác nhận.
+- [ ] Mỗi Priority có tối đa một cặp mốc mặc định đang hoạt động. Tạo ticket và Accept chỉ thành công khi có cấu hình đang hoạt động cho Priority dùng ở từng bước. Bản ghi đề xuất và bản ghi chính thức giữ số phút thực tế được gửi và xác nhận.
 - [ ] Priority và mốc SLA đề xuất được lưu riêng với giá trị cuối cùng.
 - [ ] Ticket đang chờ duyệt hoặc bị từ chối không được phân công và không có chu kỳ SLA xử lý.
 - [ ] Khi chấp nhận, ghi các trường chính thức và tạo cả hai chu kỳ SLA ban đầu trong cùng giao dịch.

@@ -18,6 +18,7 @@ Dự án portfolio full-stack mô phỏng quy trình hỗ trợ sau bàn giao c�
 - [Cấu trúc repo](#cấu-trúc-repo)
 - [Thiết lập và chạy dự án](#thiết-lập-và-chạy-dự-án)
 - [Cấu hình môi trường](#cấu-hình-môi-trường)
+- [Hướng dẫn HR và người kiểm thử](#hướng-dẫn-hr-và-người-kiểm-thử)
 - [Mục tiêu kiểm thử](#mục-tiêu-kiểm-thử)
 - [Bảo mật và toàn vẹn dữ liệu](#bảo-mật-và-toàn-vẹn-dữ-liệu)
 - [Ngoài phạm vi MVP](#ngoài-phạm-vi-mvp)
@@ -65,7 +66,7 @@ Sau khi bàn giao phần mềm, công ty cần xác định yêu cầu nào thu�
 
 1. Customer đăng nhập, nhập mã dự án bắt buộc do công ty cấp, mô tả sự cố và chọn Priority. Mỗi mã đại diện cho một dự án.
 2. Hệ thống hiển thị hai mốc mặc định của Priority đó, gồm thời lượng đến phản hồi đầu tiên và thời lượng đến khi xử lý xong.
-3. Customer chọn riêng cho mỗi mốc `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend kiểm tra lựa chọn và tra mã dự án cùng ID Customer từ danh tính đã xác thực.
+3. Customer giữ mặc định (`0%`) hoặc tăng, giảm từng `1%` đến `20%` riêng cho mỗi mốc. Có thể kéo thanh phần trăm hoặc nhập giờ và phút. Backend kiểm tra số phút đề xuất theo cấu hình đang hoạt động và tra mã dự án cùng ID Customer từ danh tính đã xác thực.
 4. Nếu hợp lệ, hệ thống lưu `project_id` của dự án đã kiểm tra và tạo ticket ở `PENDING_REVIEW` cùng đề xuất ban đầu. Thời gian chờ xét duyệt được theo dõi riêng. Hai SLA xử lý chưa bắt đầu.
 
 Mã không tồn tại hoặc thuộc Customer khác đều trả lỗi “Mã dự án không hợp lệ.” Với mã thuộc đúng Customer nhưng dự án không đủ điều kiện hỗ trợ, hệ thống trả lỗi “Dự án này hiện không đủ điều kiện hỗ trợ.” Các trường hợp này đều không tạo ticket.
@@ -156,7 +157,9 @@ Backend tự ghi nhận SLA quá hạn bằng worker nền chạy cùng tiến t
 
 ### Mốc mặc định theo Priority
 
-Mỗi Priority được hỗ trợ có một cặp mốc mặc định do công ty cấu hình. Backend tính các mức đề xuất từ mốc mặc định, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14. Giá trị dùng để tính SLA là số phút được Admin xác nhận và lưu trên ticket. Thay đổi chính sách về sau không tự đổi số phút của ticket đã chấp nhận.
+Mỗi Priority có tối đa một cặp mốc mặc định đang hoạt động. Backend tính 41 mức từ `−20%` đến `+20%` theo bước `1%`, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 60 phút tăng 13% thành 68 phút. Admin có thể thiết lập lần đầu hoặc cập nhật cấu hình đã có. Khi Priority cuối chưa có cấu hình đang hoạt động, ticket tiếp tục chờ duyệt.
+
+Hệ thống giữ số phút Customer đã đề xuất và lưu riêng số phút Admin xác nhận. Thay đổi cấu hình về sau giữ nguyên snapshot, thời hạn và kết quả SLA trên ticket đã chấp nhận. Xem [hợp đồng API](docs/05-api-design.md#4-customer-tạo-và-theo-dõi-ticket) và [quy tắc SLA](docs/03-workflow-and-sla.md#82-các-mốc-sla-do-customer-đề-xuất).
 
 | Priority | Mốc phản hồi đầu tiên | Mốc xử lý xong |
 | -------- | --------------------: | -------------: |
@@ -170,6 +173,7 @@ Các con số trong bảng là dữ liệu minh họa cho demo. Ví dụ mốc F
 ## Tính năng MVP
 
 - Xác thực và phân quyền cho Customer, Agent và Admin.
+- Tài khoản và phiên: Admin cấp tài khoản cho Customer, Agent và Admin. MVP không có tự đăng ký công khai. Người dùng đăng nhập bằng email và mật khẩu, đăng xuất từ giao diện. Trong Account settings, cả ba vai trò có thể đổi tên hiển thị hoặc mật khẩu của mình. Email chỉ đọc. Đổi mật khẩu cần mật khẩu hiện tại. Sau khi đổi tên hoặc mật khẩu thành công, người dùng đăng nhập lại theo [hợp đồng xác thực](docs/05-api-design.md#2-xác-thực-và-quyền-truy-cập).
 - Quản lý hồ sơ dự án và phạm vi hỗ trợ của từng khách hàng.
 - Tạo ticket bằng mã dự án, xem ticket, tìm kiếm, lọc, sắp xếp và phân trang.
 - Admin xét duyệt, xác nhận hoặc điều chỉnh Priority/SLA và ghi lý do khi điều chỉnh hoặc từ chối.
@@ -193,11 +197,13 @@ Các con số trong bảng là dữ liệu minh họa cho demo. Ví dụ mốc F
 | Tài liệu API                  | OpenAPI, Swagger UI                   | Mô tả hợp đồng API và thử endpoint.                                                         |
 | Quản lý mã nguồn              | Git, GitHub                           | Theo dõi thay đổi và trình bày dự án.                                                       |
 
-Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript, `tsx` và Prisma 7.10.1 cùng adapter MariaDB. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`) và hiện chỉ có endpoint `GET /api/v1/health`. Prisma đã có cấu hình, schema 14 model và migration khởi tạo; API chưa dùng database.
+Đây là stack mục tiêu. Manifest và lockfile trong `server/` hiện đã khai báo Express 5, TypeScript, `tsx` và Prisma 7.10.1 cùng adapter MariaDB. Backend trong `server/` dùng TypeScript với ESM (`"type": "module"`). API xác thực, Account settings và nhóm tạo ticket dùng MySQL qua Prisma.
 
 ## Kiến trúc và mô hình dữ liệu
 
 Kiến trúc dự kiến gồm frontend riêng và backend dạng modular monolith. Backend chịu trách nhiệm xác thực, phân quyền, kiểm tra quy trình, tính SLA, giao dịch và truy cập dữ liệu.
+
+Khi bàn giao giao diện, dùng mẫu đã được chủ repo duyệt. Nút Light/Dark nằm trên thanh đầu trang, mặc định Dark khi chưa có lựa chọn đã lưu. Màu teal là màu phụ cho một số nhãn và biểu tượng. Các thiết lập hiển thị này được xử lý ở frontend.
 
 ```text
 React + TypeScript + Tailwind CSS
@@ -395,22 +401,7 @@ Lệnh chỉ nhận `DATABASE_URL` là `mysql://` tại `127.0.0.1:3307`, user `
 | `customer@example.test`   | `CUSTOMER` |
 | `customer-b@example.test` | `CUSTOMER` |
 
-Các tài khoản do cùng một lần seed tạo dùng chung mật khẩu demo, lưu dưới dạng băm Argon2id với muối riêng. Backend chưa có API đăng nhập, phần này sẽ làm ở C10.
-
-| Mã dự án       | Customer                  | Chính sách hỗ trợ     | Bàn giao, tính từ lần seed tạo dự án |
-| -------------- | ------------------------- | --------------------- | ------------------------------------ |
-| `PRJ-DEMO-001` | `customer@example.test`   | không thời hạn        | 30 ngày trước                        |
-| `PRJ-DEMO-002` | `customer@example.test`   | bảo hành 90 ngày      | 10 ngày trước                        |
-| `PRJ-DEMO-003` | `customer@example.test`   | bảo hành 90 ngày      | 200 ngày trước, đã hết hạn           |
-| `PRJ-DEMO-004` | `customer@example.test`   | không thời hạn        | chưa bàn giao                        |
-| `PRJ-DEMO-005` | `customer@example.test`   | đã ngừng (`INACTIVE`) | 30 ngày trước                        |
-| `PRJ-DEMO-101` | `customer-b@example.test` | không thời hạn        | 30 ngày trước                        |
-
-Seed cũng tạo SLA `ACTIVE` cho bốn Priority theo bảng [Mốc mặc định theo Priority](#mốc-mặc-định-theo-priority). `db:seed` không tạo ticket; ticket demo do `db:seed:dataset` tạo theo hướng dẫn ở [Bộ dữ liệu demo đầy đủ](#bộ-dữ-liệu-demo-đầy-đủ), chỉ trên database demo cô lập.
-
-Chạy lại chỉ tạo bản ghi còn thiếu, không sửa, xóa hay đặt lại mật khẩu. Vì vậy `PRJ-DEMO-002` hết bảo hành khoảng 80 ngày sau lần seed đầu. Lệnh dừng mà không ghi gì nếu email demo đã có với vai trò hoặc trạng thái khác, mã dự án demo thuộc Customer khác, hoặc có hai chính sách hỗ trợ trùng tên demo. SLA `ACTIVE` khác số phút, và chính sách hỗ trợ hoặc dự án đã bị đổi, được giữ nguyên và báo ra.
-
-Kết quả trên MySQL local, Windows, ngày 06/12/2026, sau khi thêm seed: `helpdesk_test` có 50 ca test database đạt và ba ca DDL được bỏ qua. Trên `helpdesk_dev`, lần seed đầu tạo 5 tài khoản, 3 chính sách hỗ trợ, 6 dự án và 4 SLA, lần hai không tạo thêm.
+Các tài khoản do cùng một lần seed tạo dùng chung mật khẩu demo, lưu dưới dạng băm Argon2id với muối riêng. Có thể dùng chúng để đăng nhập qua `POST /api/v1/auth/login`.
 
 #### Bộ dữ liệu demo đầy đủ
 
@@ -465,19 +456,99 @@ npm run db:seed:dataset -- --database=helpdesk_dev --confirm=create-demo-dataset
 
 Test tự động của bộ dữ liệu nằm ở `server/test/unit/demo-dataset.test.ts` (không cần database) và `server/test/db/demo-dataset.test.ts` (cần MySQL disposable theo quy trình test database).
 
-### Quy trình đầy đủ dự kiến
+#### Luồng tài khoản
 
-Sau khi các phần trên được triển khai, quy trình thiết lập local dự kiến gồm:
+1. Admin đang hoạt động cấp tài khoản cho Customer, Agent hoặc Admin qua `POST /api/v1/admin/users`; không có tự đăng ký công khai. Tài khoản mới ở trạng thái `ACTIVE`. Dùng tài khoản seed chỉ cho local/demo.
+2. Đăng nhập bằng email và mật khẩu để nhận access token. Dùng `GET /api/v1/auth/me` để lấy thông tin tài khoản hiện tại. Khi token hết hạn hoặc không còn hiệu lực, đăng nhập lại.
+3. Bấm Đăng xuất để giao diện xóa token và dữ liệu theo tài khoản, rồi về màn đăng nhập. Thao tác này kết thúc phiên ở trình duyệt hiện tại. Token đã phát hành tiếp tục có hiệu lực đến khi hết hạn hoặc bị vô hiệu theo phiên bản xác thực.
+4. Đổi tên qua `PATCH /api/v1/auth/me` hoặc đổi mật khẩu qua `POST /api/v1/auth/change-password`. Theo hợp đồng cập nhật, cả hai thao tác thành công đều vô hiệu token cũ và yêu cầu đăng nhập lại. Backend đã làm việc này cho cả hai thao tác: mỗi thao tác thành công tăng `authVersion` đúng một lần, làm token cũ mất hiệu lực, không cấp token mới và yêu cầu đăng nhập lại bằng mật khẩu hiện tại.
 
-1. Clone repo, cài dependency theo manifest và lockfile của từng phần.
-2. Khởi động MySQL 8.x và cấu hình môi trường local.
-3. Áp migration và seed tài khoản, dự án, chính sách và SLA bằng dữ liệu giả. Ticket demo sẽ bổ sung khi có luồng xử lý.
-4. Chạy backend và frontend theo script thực tế trong manifest.
-5. Kiểm tra endpoint health, xác thực, xét duyệt, phân công và SLA. Chạy bộ test và mở tài liệu API khi có.
+| Mã dự án       | Customer                  | Chính sách hỗ trợ     | Bàn giao, tính từ lần seed tạo dự án |
+| -------------- | ------------------------- | --------------------- | ------------------------------------ |
+| `PRJ-DEMO-001` | `customer@example.test`   | không thời hạn        | 30 ngày trước                        |
+| `PRJ-DEMO-002` | `customer@example.test`   | bảo hành 90 ngày      | 10 ngày trước                        |
+| `PRJ-DEMO-003` | `customer@example.test`   | bảo hành 90 ngày      | 200 ngày trước, đã hết hạn           |
+| `PRJ-DEMO-004` | `customer@example.test`   | không thời hạn        | chưa bàn giao                        |
+| `PRJ-DEMO-005` | `customer@example.test`   | đã ngừng (`INACTIVE`) | 30 ngày trước                        |
+| `PRJ-DEMO-101` | `customer-b@example.test` | không thời hạn        | 30 ngày trước                        |
+
+Seed cũng tạo SLA `ACTIVE` cho bốn Priority theo bảng [Mốc mặc định theo Priority](#mốc-mặc-định-theo-priority). `db:seed` không tạo ticket; ticket demo do `db:seed:dataset` tạo theo hướng dẫn ở [Bộ dữ liệu demo đầy đủ](#bộ-dữ-liệu-demo-đầy-đủ), chỉ trên database demo cô lập.
+
+Chạy lại chỉ tạo bản ghi còn thiếu, không sửa, xóa hay đặt lại mật khẩu. Vì vậy `PRJ-DEMO-002` hết bảo hành khoảng 80 ngày sau lần seed đầu. Lệnh dừng mà không ghi gì nếu email demo đã có với vai trò hoặc trạng thái khác, mã dự án demo thuộc Customer khác, hoặc có hai chính sách hỗ trợ trùng tên demo. SLA `ACTIVE` khác số phút, và chính sách hỗ trợ hoặc dự án đã bị đổi, được giữ nguyên và báo ra.
+
+Kết quả trên MySQL local, Windows, ngày 06/12/2026, sau khi thêm seed: `helpdesk_test` có 50 ca test database đạt và ba ca DDL được bỏ qua. Trên `helpdesk_dev`, lần seed đầu tạo 5 tài khoản, 3 chính sách hỗ trợ, 6 dự án và 4 SLA, lần hai không tạo thêm.
+
+### Hướng dẫn HR và người kiểm thử
+
+> **BẮT ĐẦU TỪ MỘT TÀI KHOẢN ADMIN ĐƯỢC CẤP**
+>
+> Hướng dẫn này áp dụng trên bản ứng dụng đã tích hợp frontend và backend, đang trỏ đúng môi trường được phép kiểm thử. Làm lần lượt các bước bên dưới để tạo tài khoản Agent/Customer, gắn Project đủ điều kiện cho Customer và kiểm tra hai luồng ticket chính. Không cần tự đăng ký Admin công khai. Mỗi người dùng một tài khoản riêng; không chia sẻ mật khẩu Admin hoặc dùng tài khoản demo chung trên môi trường thật.
+
+#### A. Chuẩn bị tài khoản và dữ liệu
+
+1. **Đăng nhập Admin.** Mở ứng dụng, đăng nhập bằng email và mật khẩu Admin được cấp. Nếu thông tin không vào được, báo người vận hành kiểm tra tài khoản đang `ACTIVE` và backend/database của đúng môi trường; không tự chạy seed trên production.
+2. **Tạo Customer.** Mở **Users → Create user**, nhập họ tên, email duy nhất, mật khẩu ban đầu và chọn role **Customer**. Tài khoản mới được tạo ở trạng thái `ACTIVE`. Gửi thông tin đăng nhập riêng cho đúng người qua kênh an toàn; yêu cầu họ tự đăng nhập và đổi mật khẩu trong **Account settings**.
+3. **Tạo Agent.** Tại **Users → Create user**, tạo một tài khoản khác với role **Agent**, email và mật khẩu riêng. Đăng nhập thử bằng tài khoản đó để xác nhận vào được khu vực Agent. Một Agent mới chưa có ticket được giao là bình thường.
+4. **Tạo Support Policy.** Mở **Support policies → Create**. Đặt tên, phạm vi hỗ trợ dễ hiểu (ví dụ bảo trì/sửa lỗi phần mềm đã bàn giao), ghi ngoại lệ nếu có và chọn số ngày bảo hành phù hợp. Chính sách mới phải ở trạng thái **Active** để dùng cho Project. Chỉ chọn bảo hành không giới hạn (`null`) khi đó thật sự là chính sách của dự án.
+5. **Tạo Project cho Customer.** Mở **Projects → Create**, chọn đúng Customer vừa tạo và Support Policy đang Active; đặt mã Project duy nhất, dễ gửi cho Customer (ví dụ `PRJ-HR-001`). Nhập ngày hoàn thành và ngày bàn giao thực tế; ngày bàn giao phải có và không ở tương lai. Với chính sách có thời hạn bảo hành, ngày hiện tại phải còn trong hạn. Customer chỉ tạo được ticket bằng mã của Project thuộc chính họ và còn đủ điều kiện hỗ trợ.
+6. **Kiểm tra Default SLAs.** Mở **Default SLAs** và xác nhận các Priority cần thử có cấu hình đang Active cho cả First Response và Resolution. Nếu thiếu, Admin thiết lập theo chính sách demo đã thống nhất trước khi tạo ticket. Không thay đổi SLA mặc định chỉ để “làm cho test chạy”; thay đổi chỉ áp dụng cho ticket được duyệt sau đó, không sửa snapshot của ticket cũ.
+7. **Ghi lại thông tin cần cho buổi test:** email Customer, email Agent, mã Project, Priority sẽ thử và người đang giữ mỗi tài khoản. Không ghi mật khẩu hoặc token vào README, ảnh chụp, log hay ticket.
+
+#### B. Luồng 1 — Customer gửi ticket, Agent xử lý, Admin đóng
+
+1. **Customer gửi yêu cầu.** Đăng nhập Customer, chọn **Submit a request**, nhập đúng mã Project đã gắn với tài khoản này, tiêu đề, mô tả và Priority. Chọn SLA đề xuất nếu màn hình yêu cầu, rồi gửi.
+   - **Đạt:** ticket được tạo một lần, hiện trong **My requests** với trạng thái xét duyệt **Pending review** (`PENDING_REVIEW`). Chưa có processing status, Agent phụ trách hay SLA đã bắt đầu.
+   - **Nếu bị từ chối:** kiểm tra mã Project, Customer sở hữu Project, chính sách Active, ngày bàn giao và hạn bảo hành. Không tạo thêm Project/mã trùng để né lỗi.
+2. **Admin xét duyệt.** Đăng nhập Admin, mở **Pending review**, chọn đúng ticket và đọc nội dung. Chọn **Accept**, Priority cuối cùng và quyết định dùng SLA đề xuất hay mặc định. Nếu Priority hoặc SLA chính thức khác đề xuất, nhập lý do.
+   - **Đạt:** ticket chuyển thành `ACCEPTED / OPEN`, hai SLA chính thức được lưu và Customer nhận thông báo quyết định.
+   - **Không đạt:** thiếu lý do khi có điều chỉnh phải bị từ chối; ticket không được nhận trạng thái xử lý nửa chừng.
+3. **Admin phân công Agent.** Chọn Agent vừa tạo trong danh sách Agent đang Active và xác nhận phân công ban đầu.
+   - **Đạt:** ticket hiển thị Agent phụ trách; Agent đó thấy ticket trong **Work queue**. Agent khác không được xử lý ticket này.
+4. **Agent bắt đầu và trao đổi.** Đăng nhập Agent được giao, mở ticket, chọn **Start**. Gửi một phản hồi công khai cho Customer. Có thể thêm **Internal note** để thử ghi chú nội bộ.
+   - **Đạt:** trạng thái thành `IN_PROGRESS`; phản hồi công khai xuất hiện ở phía Customer; internal note chỉ hiện cho nhân viên, Customer không nhìn thấy cả nội dung lẫn event nội bộ.
+5. **(Tùy chọn) Kiểm tra chờ Customer.** Agent chọn yêu cầu bổ sung thông tin và nhập lời nhắn công khai. Customer mở ticket, đọc yêu cầu và gửi bổ sung. Agent tiếp tục bằng **Resume**.
+   - **Đạt:** ticket lần lượt chuyển `WAITING_FOR_CUSTOMER` rồi `IN_PROGRESS`; Customer thấy lời nhắn và nhận thông báo. Chỉ Resolution SLA tạm dừng trong thời gian chờ; First Response không bị tạm dừng.
+6. **Agent hoàn tất.** Agent chọn **Resolve**, nhập tóm tắt công khai.
+   - **Đạt:** ticket thành `RESOLVED`; Customer đọc được tóm tắt trong trao đổi/lịch sử. Kết quả SLA hiển thị theo phản hồi backend.
+7. **Admin đóng.** Admin mở ticket đã `RESOLVED` và chọn **Close**.
+   - **Đạt:** ticket thành `CLOSED`, kết quả SLA được giữ nguyên và Customer nhận thông báo đóng ticket. Ticket vẫn còn trong lịch sử để tra cứu.
+
+#### C. Luồng 2 — Ticket bị từ chối
+
+1. Customer gửi ticket thứ hai bằng cùng Project đủ điều kiện, với nội dung khác luồng 1.
+2. Admin mở **Pending review**, chọn ticket và dùng **Reject** với lý do cụ thể.
+3. Customer kiểm tra **My requests** và thông báo.
+
+**Đạt:** ticket có intake status `REJECTED`, lý do từ chối được lưu và Customer nhận thông báo. Ticket không có processing status, không được phân công, không có SLA cycle và không xuất hiện như ticket đang xử lý. Không thể accept hoặc reject lần nữa một ticket đã được quyết định.
+
+#### D. Luồng đăng ký nhận (claim) — kiểm tra thay cho phân công trực tiếp
+
+Đây là nhánh thay thế bước phân công trực tiếp ở luồng 1, không làm trên ticket đã có Agent phụ trách:
+
+1. Admin accept một ticket và để chưa phân công.
+2. Agent đang Active gửi **Claim request** từ ticket; Admin mở danh sách yêu cầu và **Approve** hoặc **Reject**.
+3. Nếu Approve, xác nhận Agent đó trở thành người phụ trách và thấy ticket trong Work queue. Nếu Reject, xác nhận Agent không được xử lý và ticket vẫn chưa có người phụ trách.
+
+#### E. Kiểm tra quyền và cách xác nhận hoàn tất
+
+- Customer A không thấy ticket của Customer B; thử mở trực tiếp ticket của B phải không tiết lộ nội dung.
+- Agent không được giao không thể bắt đầu, gửi nội dung xử lý hoặc resolve ticket của Agent khác.
+- Customer không đọc được Internal note hoặc event chỉ dành cho nhân viên.
+- Customer không gọi được trang/quản trị; Agent không thực hiện được thao tác chỉ dành cho Admin.
+- Admin xem được users, projects, support policies, Default SLAs, audit log và reports theo quyền; Agent chỉ xem reports trong phạm vi ticket được giao.
+- Với mỗi bước ghi, kiểm tra trạng thái và nội dung sau khi API trả thành công; tải lại trang để xác nhận dữ liệu vẫn còn. Không bấm gửi lặp nếu chưa biết request trước đã được ghi hay chưa.
+
+**Buổi test đạt khi** tạo được ít nhất một ticket đi hết `PENDING_REVIEW → ACCEPTED/OPEN → IN_PROGRESS → RESOLVED → CLOSED`, một ticket khác đi tới `REJECTED`, Customer xem được nội dung công khai nhưng không thấy nội bộ, quyền giữa các tài khoản đúng như trên, và kết quả SLA/notification hiển thị theo dữ liệu backend. Ghi lại ID ticket, bước lỗi và ảnh đã che email/token nếu cần báo lỗi.
+
+> **Môi trường thật:** các bước tạo user, policy, Project và ticket đều ghi dữ liệu. Chỉ chạy trên môi trường đã được người quản lý cho phép. Dùng tài khoản riêng, dữ liệu giả/được phép, mã Project riêng cho từng Customer và không chạy `db:seed` trên production. Tài khoản seed, Project demo và ticket `[SMOKE]` chỉ phục vụ local/demo theo cấu hình; không mặc định có sẵn trên production.
+
+### Quy trình thiết lập local
+
+Với database local mới, làm theo [Thiết lập và chạy dự án](#thiết-lập-và-chạy-dự-án), [MySQL local](#mysql-local) và [Dữ liệu demo](#dữ-liệu-demo). Sau khi có tài khoản Admin và dữ liệu nền, dùng [Hướng dẫn HR và người kiểm thử](#hướng-dẫn-hr-và-người-kiểm-thử) để tạo user/project và chạy các luồng nghiệp vụ trên giao diện. Không dùng các bước tạo dữ liệu demo local cho production.
 
 ## Cấu hình môi trường
 
-Biến hiện có nằm trong [.env.example](.env.example) (mật khẩu cho Docker Compose) và [server/.env.example](server/.env.example) (`PORT`, `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `SEED_DEMO_PASSWORD`). Cấu hình dự kiến còn gồm khóa ký và tham số xác minh JWT, cùng origin frontend được phép. Tên các biến này sẽ được ghi khi cấu hình ứng dụng có thể xác minh.
+Biến backend hiện có nằm trong [server/.env.example](server/.env.example), gồm `PORT`, `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `SEED_DEMO_PASSWORD`, `JWT_SECRET`, `JWT_ISSUER` và `JWT_AUDIENCE`. Dùng giá trị riêng theo môi trường; không đưa secret thật vào Git hoặc frontend bundle. File [.env.example](.env.example) ở thư mục gốc cung cấp mật khẩu cho Docker Compose local.
 
 - Dùng dữ liệu giả và thông tin kết nối dành cho dev/test.
 - Giữ bí mật ngoài Git. File `.env.example` khi được thêm chỉ chứa giá trị mẫu.
@@ -516,6 +587,7 @@ Khóa ngoại bảo đảm bản ghi tham chiếu tồn tại. Dịch vụ nghi�
 - Microservices, Kubernetes, Kafka hoặc RabbitMQ.
 - Redis, tác vụ nền BullMQ và cập nhật WebSocket.
 - Email, SMS, Slack, WhatsApp và các kênh thông báo bên ngoài.
+- Tự đổi email đăng nhập và khôi phục mật khẩu qua email.
 - Tệp đính kèm và hạ tầng lưu tệp riêng.
 - Phân loại ticket bằng AI hoặc chatbot.
 - Kho kiến thức, chat trực tiếp và tiếp nhận đa kênh.

@@ -27,10 +27,11 @@ Backend kiểm tra các điều kiện tương ứng trên từng tài nguyên v
 ### 1.4. Bảo vệ dữ liệu Customer
 
 - Customer chỉ được xem các ticket do mình gửi và thông tin được phép của dự án gắn với các ticket đó.
-- Customer chỉ thấy phần dữ liệu dự án và chính sách hỗ trợ được phép công bố.
+- Phạm vi thông tin dự án hiển thị cho Customer được quy định tại mục 5.1.
 - Phản hồi công khai hiển thị cho Customer có quyền truy cập ticket.
 - Ghi chú nội bộ và dữ liệu dành cho nhân viên chỉ hiển thị cho Agent và Admin có quyền phù hợp.
 - Lịch sử hoạt động phải được lọc theo quyền xem từng sự kiện.
+- Chi tiết ticket của nhân viên tách Public replies, Internal notes và History theo dữ liệu được phép đọc. Comments của Customer chỉ hiển thị tin nhắn công khai. Quyền gửi tin nhắn hoặc ghi chú vẫn được kiểm theo vai trò, phân công và trạng thái ticket.
 
 ## 2. Vai trò
 
@@ -40,7 +41,7 @@ Customer là người gửi yêu cầu bảo trì hoặc sửa lỗi cho sản p
 
 - Tạo ticket bằng mã dự án do công ty cấp cho mình, nếu dự án đủ điều kiện hỗ trợ.
 - Đề xuất Priority khi tạo ticket.
-- Xem mốc First Response SLA và Resolution SLA mặc định theo Priority đã chọn. Với từng mốc, Customer có thể giữ nguyên hoặc đề xuất tăng, giảm 10% hoặc 20%.
+- Xem mốc First Response SLA và Resolution SLA mặc định theo Priority đã chọn. Với từng mốc, Customer có thể giữ nguyên hoặc đề xuất tăng, giảm từng `1%` đến `20%`.
 - Xem trạng thái xét duyệt, trạng thái xử lý và thông tin được phép của ticket mình gửi, gồm tóm tắt xử lý công khai khi ticket đã `RESOLVED`.
 - Xem Priority và SLA chính thức, lý do Admin điều chỉnh hoặc từ chối ticket.
 - Thêm bình luận công khai vào ticket của mình theo quy trình.
@@ -96,13 +97,17 @@ Admin phải tuân theo quy tắc toàn vẹn dữ liệu. Các quyết định 
 | Thao tác | Customer | Agent | Admin |
 |---|---|---|---|
 | Đăng nhập | Có | Có | Có |
+| Đăng xuất khỏi phiên trên giao diện | Có | Có | Có |
+| Cấp tài khoản mới | Không | Không | Có, qua chức năng quản trị |
+| Tự đổi tên hiển thị | Có, tài khoản đang hoạt động của mình | Có, tài khoản đang hoạt động của mình | Có, tài khoản đang hoạt động của mình |
+| Tự đổi mật khẩu | Có, cần mật khẩu hiện tại | Có, cần mật khẩu hiện tại | Có, cần mật khẩu hiện tại |
 | Xem thông tin dự án | Thông tin được phép trên ticket của mình | Theo quyền trên ticket và nhu cầu xử lý | Có |
 | Quản lý hồ sơ dự án và chính sách hỗ trợ áp dụng | Không | Không | Có |
 | Tạo ticket cho chính mình | Có, bằng mã dự án của mình đủ điều kiện hỗ trợ | Không trong MVP | Không trong MVP |
 | Xem ticket của mình | Có | Nếu là người yêu cầu hoặc được chính sách cho phép | Có |
 | Xem ticket trong workspace theo chính sách | Không | Có | Có |
 | Đề xuất Priority khi tạo ticket | Có | Không | Xác nhận hoặc điều chỉnh khi xét duyệt |
-| Đề xuất mốc SLA khi tạo ticket | Có, chọn mặc định hoặc tăng, giảm 10% hay 20% cho từng mốc | Không | Xác nhận khi xét duyệt |
+| Đề xuất mốc SLA khi tạo ticket | Có, chọn mặc định hoặc tăng, giảm từng `1%` đến `20%` cho từng mốc | Không | Xác nhận khi xét duyệt |
 | Chấp nhận hoặc từ chối ticket mới | Không | Không | Có |
 | Xác nhận hoặc điều chỉnh Priority/SLA khi xét duyệt | Không | Không | Có |
 | Ghi lý do điều chỉnh Priority/SLA | Không | Không | Bắt buộc khi điều chỉnh |
@@ -125,6 +130,10 @@ Admin phải tuân theo quy tắc toàn vẹn dữ liệu. Các quyết định 
 
 Khi thực hiện từng thao tác, backend vẫn phải kiểm tra chủ sở hữu, trạng thái và điều kiện của quy trình.
 
+Account settings hiển thị email đăng nhập ở chế độ chỉ đọc. Hai API tự phục vụ xác định tài khoản từ `sub` của JWT đã xác minh, không nhận ID tài khoản đích. Quyền quản trị người dùng của Admin tiếp tục áp dụng qua các endpoint quản trị theo [hợp đồng API](05-api-design.md#2-xác-thực-và-quyền-truy-cập).
+
+MVP dùng tài khoản được Admin cấp hoặc tài khoản seed khi demo. Không có luồng tự đăng ký công khai. Người dùng ở cả ba vai trò có thể đăng xuất khỏi phiên trên giao diện. Tự đổi tên hiển thị hoặc mật khẩu thành công yêu cầu đăng nhập lại và không làm thay đổi quyền theo vai trò.
+
 ## 4. Quyền theo từng bước nghiệp vụ
 
 ### 4.1. Customer nhập mã dự án, chọn mức độ ưu tiên và gửi ticket
@@ -132,7 +141,7 @@ Khi thực hiện từng thao tác, backend vẫn phải kiểm tra chủ sở h
 - Customer nhập mã dự án do công ty cấp. Backend tra đồng thời theo mã dự án và ID Customer từ phiên đã xác thực. Biểu mẫu MVP không yêu cầu mã khách hàng hoặc mã công ty.
 - Backend kiểm tra dự án đã bàn giao và chính sách hỗ trợ đang hoạt động. Nếu chính sách có số ngày bảo hành, thời hạn tính từ lúc bàn giao. Nếu chính sách không quy định số ngày, backend không tự chặn theo hạn bảo hành.
 - Mã không tồn tại và mã thuộc Customer khác trả cùng lỗi “Mã dự án không hợp lệ.” Nếu mã thuộc đúng Customer nhưng dự án không đủ điều kiện hỗ trợ, trả lỗi “Dự án này hiện không đủ điều kiện hỗ trợ.” Cả hai trường hợp đều dừng trước khi tạo ticket.
-- Khi Customer chọn Priority, hệ thống hiển thị cặp mốc mặc định. Với mỗi mốc, backend tính và kiểm tra các lựa chọn `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%` theo mục 4.3 của tài liệu phạm vi.
+- Khi Customer chọn Priority, hệ thống hiển thị cặp mốc mặc định. Backend tính 41 mức phần trăm theo bước `1%` và kiểm tra hai số phút đề xuất độc lập theo mục 4.3 của tài liệu phạm vi. Chỉ Admin thiết lập hoặc cập nhật cấu hình mặc định và xác nhận SLA áp dụng trong bước xét duyệt.
 - Ticket hợp lệ được lưu cùng đề xuất ban đầu ở trạng thái `PENDING_REVIEW`.
 - Customer không được đặt trạng thái xét duyệt, trạng thái xử lý, thời điểm bắt đầu SLA hoặc deadline.
 - Sau khi gửi, Customer không được thay đề xuất qua API cập nhật ticket thông thường. Admin thực hiện điều chỉnh qua luồng xét duyệt.
@@ -196,7 +205,7 @@ Backend dùng danh tính đã xác thực để kiểm tra quyền sở hữu d�
 
 Customer được xem:
 
-- Thông tin được phép công bố về dự án gắn với ticket của mình, gồm thông tin bàn giao và điều khoản hỗ trợ liên quan.
+- Mã dự án, tên dự án và ngày bàn giao của dự án gắn với ticket của mình, tương ứng với `project.code`, `project.name` và `project.handedOverAt` trong [`TicketDetail`](05-api-design.md#10-kiểu-dữ-liệu-dùng-chung-cho-frontend).
 - Thông tin ticket của mình và các phản hồi công khai.
 - Priority và SLA chính thức, thông tin đề xuất ban đầu và các điều chỉnh được phép xem.
 - Sự kiện công khai, thông báo liên quan và thông tin SLA được phép hiển thị.

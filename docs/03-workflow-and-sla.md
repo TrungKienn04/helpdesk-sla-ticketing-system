@@ -17,6 +17,10 @@ Nội dung gồm:
 
 Hệ thống tách **xét duyệt ticket**, **phân công** và **xử lý ticket** thành ba bước riêng.
 
+Người dùng đăng nhập bằng tài khoản được cấp để bắt đầu công việc. Khi đăng xuất, giao diện xóa phiên và dữ liệu theo tài khoản rồi chuyển về màn đăng nhập. Các ticket và SLA tiếp tục theo trạng thái đã lưu.
+
+Đổi tên hiển thị hoặc mật khẩu trong Account settings giữ nguyên ID tài khoản, quyền theo vai trò, quyền sở hữu và phân công ticket. Các thao tác này không chuyển trạng thái ticket, không tạo sự kiện trong dòng thời gian ticket và không làm thay đổi mốc hoặc kết quả SLA. Sau khi đổi tên hiển thị hoặc mật khẩu thành công, người dùng đăng nhập lại để tiếp tục công việc theo [hợp đồng xác thực](05-api-design.md#2-xác-thực-và-quyền-truy-cập).
+
 ## 2. Định nghĩa trạng thái
 
 ### 2.1. Trạng thái xét duyệt ticket
@@ -121,6 +125,8 @@ Admin có thể:
 3. Từ chối ticket và ghi lý do bắt buộc, chẳng hạn khi sự cố được mô tả nằm ngoài phạm vi hỗ trợ.
 
 Hệ thống lưu riêng đề xuất gốc của Customer và giá trị chính thức do Admin xác nhận.
+
+Trong giao dịch xét duyệt, backend kiểm tra cấu hình đang hoạt động của Priority cuối và kiểm lại số phút đề xuất nếu Admin muốn giữ đề xuất. Nếu thiếu cấu hình, từ chối Accept, giữ `PENDING_REVIEW` và không ghi SLA hoặc dữ liệu của quyết định chấp nhận. Khi Admin thiết lập cấu hình, có thể tải lại dữ liệu rồi duyệt tiếp.
 
 ### 4.3. Quy tắc xác nhận và điều chỉnh
 
@@ -316,7 +322,9 @@ MVP hỗ trợ hai mốc SLA xử lý:
 
 ### 8.2. Các mốc SLA do Customer đề xuất
 
-Khi gửi ticket, Customer thấy mốc First Response và Resolution mặc định của Priority đã chọn. Với mỗi mốc, Customer chọn riêng `−20%`, `−10%`, mặc định, `+10%` hoặc `+20%`. Backend tự tính từ mốc mặc định, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`, và từ chối giá trị ngoài các lựa chọn. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút −10% là 14.
+Khi gửi ticket, Customer thấy mốc First Response và Resolution mặc định của Priority đã chọn. Mỗi mốc có 41 mức phần trăm độc lập từ `−20%` đến `+20%`, bước `1%`, với `0%` là mặc định. Backend tính số phút cho từng mức, làm tròn nửa lên đến phút nguyên, tối thiểu 1: `max(1, floor((base × (100 + p) + 50) / 100))`. Trong đó `base` là số phút mặc định, `p` là phần trăm điều chỉnh. Ví dụ 15 phút giảm 10% thành 14 phút và 60 phút tăng 13% thành 68 phút.
+
+Slider cập nhật ô giờ và phút theo kết quả backend trả về. Khi nhập tay, quy đổi sang tổng số phút và đối chiếu với danh sách của đúng mốc. Nếu nhiều mức phần trăm cùng khớp, giữ mức đang chọn nếu còn khớp, nếu không thì chọn mức gần `0%` nhất. Nếu không có mức khớp, giữ nội dung nhập và báo lỗi tại trường. Backend kiểm hai số phút gửi lên theo cấu hình đang hoạt động tại bước tạo ticket. Nếu đề xuất không còn hợp lệ sau khi đổi cấu hình, giao diện giữ nội dung form, tải lại lựa chọn và để Customer xác nhận lại.
 
 Các giá trị này là đề xuất cho đến khi Admin hoàn tất xét duyệt.
 
@@ -419,6 +427,8 @@ Hệ thống tránh sai lệch do đồng hồ frontend, sự kiện trùng ho�
 
 Admin quản lý hai mốc mặc định cho từng Priority được hỗ trợ. Các lựa chọn đề xuất trong MVP theo mục 8.2. Chính sách hỗ trợ của dự án quy định phạm vi hỗ trợ và điều kiện loại trừ.
 
+Với Priority chưa có cấu hình hoạt động, Admin dùng Set default. Với Priority đã cấu hình, Admin dùng Update. Khi thay đổi cặp mốc, giữ lịch sử cấu hình và các tham chiếu từ ticket đã lưu.
+
 Hệ thống kiểm tra đề xuất của Customer và giá trị cuối cùng Admin chọn theo cấu hình.
 
 Lịch giờ làm việc, ngày lễ, lịch theo khu vực và các quy tắc tính giờ làm việc phức tạp được dành cho giai đoạn sau MVP.
@@ -484,11 +494,12 @@ Nếu thao tác thất bại, hệ thống trả lỗi phù hợp và giữ dữ
 - Customer nhập mã của dự án mình sở hữu và đủ điều kiện hỗ trợ. Hệ thống tạo ticket ở `PENDING_REVIEW` và lưu đúng `project_id`.
 - Mã thiếu hoặc sai định dạng bị từ chối. Mã không tồn tại và mã thuộc Customer khác nhận cùng thông báo lỗi, không tạo ticket.
 - Mã của đúng Customer nhưng dự án chưa bàn giao, chính sách không hoạt động hoặc đã hết hạn bảo hành theo chính sách có quy định thời hạn đều bị chặn trước khi tạo ticket.
-- Chọn Priority hiển thị cặp mốc mặc định và năm lựa chọn cho mỗi mốc. Backend từ chối giá trị ngoài các lựa chọn.
+- Chọn Priority hiển thị cặp mốc mặc định và 41 mức phần trăm cho mỗi mốc. Backend chấp nhận mức cũ và các mức mới hợp lệ, từ chối số phút ngoài tập lựa chọn.
 - Ticket được gửi có trạng thái xét duyệt `PENDING_REVIEW`.
 - Các đồng hồ SLA xử lý chưa chạy trước khi chấp nhận.
 - Admin chấp nhận ticket và giữ các giá trị đề xuất.
 - Khi Admin đổi Priority hoặc đề xuất hết hợp lệ do đổi cấu hình, hệ thống dùng cặp mặc định hiện hành của Priority cuối cùng.
+- Khi Priority cuối thiếu cấu hình, Accept thất bại và không tạo SLA. Sau khi thiết lập cấu hình, Admin có thể duyệt lại ticket đang chờ.
 - Admin chấp nhận ticket thuộc phạm vi hỗ trợ với cặp mốc mặc định sau khi không duyệt thời gian đề xuất. Đề xuất gốc vẫn xem được.
 - Admin từ chối yêu cầu về thiết bị vật lý và ghi lý do.
 - Mỗi điều chỉnh ghi giá trị gốc, giá trị cuối cùng, lý do, người thực hiện và thời điểm.
