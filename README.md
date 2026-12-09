@@ -294,6 +294,8 @@ npm start
 
 Server nghe tại `127.0.0.1`, cổng 3000 hoặc theo biến môi trường `PORT`. `GET http://127.0.0.1:3000/api/v1/health` trả `200` với `{"data":{"status":"ok"}}`. Khi phát triển, dùng `npm run dev` để chạy từ mã nguồn.
 
+Để chạy API với database demo cô lập `helpdesk_demo`, dùng `npm run dev:demo` trong `server/`. Lệnh đọc `DATABASE_URL` từ `server/.env`, chỉ chấp nhận host `127.0.0.1`, cổng `3307`, user `helpdesk_app`, đổi tên database sang `helpdesk_demo` và đặt `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1` cho riêng tiến trình API đó. Lệnh dừng nếu host, cổng hoặc user không khớp, chỉ in nhãn database đích, không seed, không migration và không ghi `.env`. Database `helpdesk_demo` phải được tạo và seed trước bằng các bước trong [Bộ dữ liệu demo đầy đủ](#bộ-dữ-liệu-demo-đầy-đủ).
+
 Để đổi cấu hình local, sao chép `server/.env.example` thành `server/.env`. `npm start` và `npm run dev` đọc file này nếu có. Cấu hình không hợp lệ làm server dừng khi khởi động. Lỗi API trả JSON theo [mục 3 của thiết kế API](docs/05-api-design.md#3-hợp-đồng-lỗi).
 
 ### MySQL local
