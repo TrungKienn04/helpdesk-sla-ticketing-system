@@ -1,0 +1,15 @@
+[mcp_servers.playwright]
+command = "cmd"
+args = [
+    "C:/",
+    "npx",
+    "@playwright/mcp@0.0.86",
+    "--isolated",
+    "--browser",
+    "chrome",
+    "--headless",
+    "--allowed-origins",
+    "http://localhost:5173;http://127.0.0.1:5173",
+    "--output-dir",
+    "C:/Users/Windows/AppData/Local/Temp/claude/s/451801261134/scratchpad/playwright-out",
+]
