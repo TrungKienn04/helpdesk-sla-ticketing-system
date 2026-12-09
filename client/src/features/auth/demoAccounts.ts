@@ -1,13 +1,12 @@
-// Tài khoản dùng thử hiển thị ở màn đăng nhập: chỉ email, không có mật khẩu.
-// Mật khẩu dùng thử được cung cấp riêng (kèm hồ sơ ứng tuyển), không ghi trong mã nguồn.
+// Email dùng thử, hiện làm gợi ý (datalist) ở ô Email của màn đăng nhập.
+// Không có mật khẩu trong mã nguồn; mật khẩu dùng thử được cung cấp riêng.
 export interface DemoAccount {
   role: "ADMIN" | "AGENT" | "CUSTOMER";
-  label: string;
   email: string;
 }
 
 export const DEMO_ACCOUNTS: readonly DemoAccount[] = [
-  { role: "ADMIN", label: "Quản trị viên", email: "admin01@demo.example.test" },
-  { role: "AGENT", label: "Agent hỗ trợ", email: "agent01@demo.example.test" },
-  { role: "CUSTOMER", label: "Khách hàng", email: "customer01@demo.example.test" },
+  { role: "ADMIN", email: "admin01@demo.example.test" },
+  { role: "AGENT", email: "agent01@demo.example.test" },
+  { role: "CUSTOMER", email: "customer01@demo.example.test" },
 ];
