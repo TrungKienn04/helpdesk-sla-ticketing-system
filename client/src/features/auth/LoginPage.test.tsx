@@ -154,27 +154,76 @@ describe("Sign in", () => {
   });
 
   describe("Gợi ý email dùng thử", () => {
-    it("ô Email gắn datalist gồm đúng 3 email dùng thử; không có nút hay khối tài khoản dùng thử", () => {
+    const EMAILS = ["admin01@demo.example.test", "agent01@demo.example.test", "customer01@demo.example.test"];
+    const optionNames = () => screen.getAllByRole("option").map((o) => o.textContent);
+
+    it("bấm vào ô Email: hiện đủ 3 email (admin, agent, customer); không có khối hay nút tài khoản dùng thử", async () => {
       renderApp("/login");
-      const email = screen.getByLabelText("Email");
-      const listId = email.getAttribute("list");
-      expect(listId).toBeTruthy();
-      const options = Array.from(document.getElementById(listId as string)?.querySelectorAll("option") ?? []).map((o) => o.getAttribute("value"));
-      expect(options).toEqual(["admin01@demo.example.test", "agent01@demo.example.test", "customer01@demo.example.test"]);
+      const email = screen.getByRole("combobox", { name: "Email" });
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      await userEvent.setup().click(email);
+      expect(screen.getByRole("listbox")).toBeInTheDocument();
+      expect(optionNames()).toEqual(EMAILS);
+      expect(email).toHaveAttribute("aria-expanded", "true");
+      expect(email).toHaveAttribute("autocomplete", "off");
       expect(screen.queryByText("Tài khoản dùng thử")).not.toBeInTheDocument();
       expect(screen.getAllByRole("button")).toHaveLength(2); // chỉ nút đổi giao diện và Sign in
-      expect(email).toHaveValue("");
-      expect(screen.getByLabelText("Password")).toHaveValue("");
     });
 
-    it("gợi ý không chứa mật khẩu và không tự điền ô Password", () => {
+    it("chọn bằng chuột: điền email, đóng danh sách, focus sang Password, mật khẩu để trống, không gửi request", async () => {
+      let calls = 0;
+      server.use(http.post("*/api/v1/auth/login", () => ((calls += 1), HttpResponse.json({}))));
       renderApp("/login");
-      const html = document.body.innerHTML;
-      expect(html).not.toContain(PASSWORD);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("combobox", { name: "Email" }));
+      await user.click(screen.getByRole("option", { name: "agent01@demo.example.test" }));
+      expect(screen.getByLabelText("Email")).toHaveValue("agent01@demo.example.test");
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Password")).toHaveFocus();
       expect(screen.getByLabelText("Password")).toHaveValue("");
+      expect(calls).toBe(0);
     });
 
-    it("chọn một gợi ý rồi nhập mật khẩu: request gửi đúng email và mật khẩu người dùng gõ", async () => {
+    it("chọn bằng bàn phím: mũi tên xuống, Enter chọn mục đang chọn; Escape đóng danh sách", async () => {
+      renderApp("/login");
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("combobox", { name: "Email" }));
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(screen.getByRole("option", { name: EMAILS[1] })).toHaveAttribute("aria-selected", "true");
+      await user.keyboard("{Enter}");
+      expect(screen.getByLabelText("Email")).toHaveValue(EMAILS[1]);
+      expect(screen.getByLabelText("Password")).toHaveFocus();
+      await user.click(screen.getByLabelText("Email"));
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument(); // đã đúng một email gợi ý: không còn mục khác khớp
+      await user.clear(screen.getByLabelText("Email"));
+      expect(screen.getByRole("listbox")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    });
+
+    it("gõ thì lọc theo chữ đã gõ; gõ email khác thì không còn gợi ý", async () => {
+      renderApp("/login");
+      const user = userEvent.setup();
+      await user.type(screen.getByRole("combobox", { name: "Email" }), "cus");
+      expect(optionNames()).toEqual([EMAILS[2]]);
+      await user.type(screen.getByLabelText("Email"), "x");
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    });
+
+    it("Enter khi chưa chọn mục nào vẫn gửi form như bình thường", async () => {
+      let calls = 0;
+      server.use(http.post("*/api/v1/auth/login", () => ((calls += 1), HttpResponse.json(errorBody("INVALID_CREDENTIALS", "x"), { status: 401 }))));
+      renderApp("/login");
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("Password"), "x");
+      await user.type(screen.getByRole("combobox", { name: "Email" }), "cus"); // danh sách đang mở, chưa chọn mục nào
+      expect(screen.getByRole("listbox")).toBeInTheDocument();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByText("Invalid email or password.")).toBeInTheDocument();
+      expect(calls).toBe(1);
+    });
+
+    it("chọn gợi ý rồi nhập mật khẩu: request gửi đúng email và mật khẩu người dùng gõ; mã nguồn không chứa mật khẩu", async () => {
       let sent: { email?: string; password?: string } | null = null;
       server.use(
         http.post("*/api/v1/auth/login", async ({ request }) => {
@@ -183,10 +232,14 @@ describe("Sign in", () => {
         }),
       );
       const { router } = renderApp("/login");
-      const user = await fill("customer01@demo.example.test", "mat-khau-nguoi-dung-go");
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("combobox", { name: "Email" }));
+      await user.click(screen.getByRole("option", { name: EMAILS[2] as string }));
+      expect(document.body.innerHTML).not.toContain(PASSWORD);
+      await user.type(screen.getByLabelText("Password"), "mat-khau-nguoi-dung-go");
       await user.click(screen.getByRole("button", { name: "Sign in" }));
       await waitFor(() => expect(currentPath(router)).toBe("/customer/requests"));
-      expect(sent).toEqual({ email: "customer01@demo.example.test", password: "mat-khau-nguoi-dung-go" });
+      expect(sent).toEqual({ email: EMAILS[2], password: "mat-khau-nguoi-dung-go" });
     });
   });
 

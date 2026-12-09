@@ -8,7 +8,7 @@ import { ApiError, NetworkError, isIgnorable } from "../../api/errors";
 import { session, useSession } from "../../session/session";
 import { ThemeSwitch } from "../../ui/AppShell";
 import { Banner, Field, Logo, PrimaryButton } from "../../ui/primitives";
-import { DEMO_ACCOUNTS } from "./demoAccounts";
+import { EmailSuggestField } from "./EmailSuggestField";
 
 const NOTICES: Record<string, string> = {
   name_changed: "Your display name was updated. Sign in again to continue.",
@@ -106,23 +106,18 @@ export function LoginPage() {
             {expired ? <Banner tone="warning">Your session expired. Sign in again to continue.</Banner> : null}
             {formError ? <Banner tone="danger">{formError}</Banner> : null}
 
-            <Field
-              id="email"
-              label="Email"
-              type="email"
-              autoComplete="username"
-              placeholder="name@company.com"
+            <EmailSuggestField
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={setEmail}
+              onPick={(picked) => {
+                setEmail(picked);
+                setErrors((prev) => ({ ...prev, email: undefined }));
+                setFormError(null);
+                passwordRef.current?.focus();
+              }}
               error={errors.email}
               inputRef={emailRef}
-              list="demo-emails"
             />
-            <datalist id="demo-emails">
-              {DEMO_ACCOUNTS.map((account) => (
-                <option key={account.role} value={account.email} />
-              ))}
-            </datalist>
             <Field
               id="password"
               label="Password"
