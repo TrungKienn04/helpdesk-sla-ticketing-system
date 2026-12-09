@@ -1,0 +1,213 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - feat/mvp-demo
+      - portfolio/clean-main
+  pull_request:
+    branches:
+      - main
+      - feat/mvp-demo
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Server typecheck, build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+
+      - name: Show versions
+        run: node --version && npm --version
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Validate Prisma schema
+        run: npm run db:validate
+        env:
+          CHECKPOINT_DISABLE: "1"
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+        env:
+          CHECKPOINT_DISABLE: "1"
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+  database:
+    name: Server migration and database tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CHECKPOINT_DISABLE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generate Prisma Client
+        run: npm run db:generate
+
+      - name: Start disposable MySQL
+        working-directory: .
+        run: |
+          set -euo pipefail
+          # Image lấy từ compose.yaml để chỉ ghim digest ở một nơi.
+          image="$(grep -oE 'mysql:[0-9.]+@sha256:[0-9a-f]{64}' compose.yaml)"
+          # Mật khẩu tạm cho riêng lần chạy này, được che trước khi dùng.
+          MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          DB_MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+          DB_APP_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::${MYSQL_ROOT_PASSWORD}"
+          echo "::add-mask::${DB_MIGRATOR_PASSWORD}"
+          echo "::add-mask::${DB_APP_PASSWORD}"
+          export MYSQL_ROOT_PASSWORD DB_MIGRATOR_PASSWORD DB_APP_PASSWORD
+          docker run -d --name helpdesk-db-ci --hostname helpdesk-db-disposable \
+            -p 127.0.0.1:3307:3306 \
+            -e MYSQL_ROOT_PASSWORD -e DB_MIGRATOR_PASSWORD -e DB_APP_PASSWORD \
+            -v "${GITHUB_WORKSPACE}/infra/mysql/init:/docker-entrypoint-initdb.d:ro" \
+            "${image}" \
+            --character-set-server=utf8mb4 \
+            --collation-server=utf8mb4_0900_ai_ci \
+            --default-time-zone=+00:00
+          {
+            echo "MIGRATE_DATABASE_URL=mysql://helpdesk_migrator:${DB_MIGRATOR_PASSWORD}@127.0.0.1:3307/helpdesk_test"
+            echo "TEST_DATABASE_URL=mysql://helpdesk_app:${DB_APP_PASSWORD}@127.0.0.1:3307/helpdesk_test"
+          } >> "${GITHUB_ENV}"
+
+      - name: Wait for MySQL
+        run: |
+          # Server tạm trong lúc init không mở TCP, nên ping TCP thành công nghĩa là init đã xong.
+          for attempt in $(seq 1 60); do
+            if docker exec helpdesk-db-ci mysqladmin ping --protocol=tcp -h 127.0.0.1 --silent; then
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' helpdesk-db-ci)" != "true" ]; then
+              break
+            fi
+            sleep 3
+          done
+          docker logs --tail 50 helpdesk-db-ci
+          exit 1
+
+      - name: Apply migrations
+        run: npx --no-install prisma migrate deploy
+
+      - name: Check migration status
+        run: npx --no-install prisma migrate status
+
+      - name: Check schema drift
+        run: npx --no-install prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+
+      - name: Database tests
+        run: npm run test:db
+        env:
+          TEST_DB_DISPOSABLE: "1"
+
+      - name: Remove disposable MySQL
+        if: always()
+        run: docker rm -f -v helpdesk-db-ci || true
+
+  client:
+    name: Client typecheck, test and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show checked-out revision
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          echo "event=${EVENT_NAME} ref=${GITHUB_REF} workflow_sha=${GITHUB_SHA}"
+          echo "pr_head_sha=${PR_HEAD_SHA:-n/a}"
+          echo "pr_base_sha=${PR_BASE_SHA:-n/a}"
+          echo "checkout_sha=$(git rev-parse HEAD)"
+          git cat-file -p HEAD | grep '^parent' || true
+
+      - name: Detect client manifest
+        id: detect
+        run: |
+          has_pkg=false
+          has_lock=false
+          [ -f client/package.json ] && has_pkg=true
+          [ -f client/package-lock.json ] && has_lock=true
+          if [ "${has_pkg}" = false ] && [ "${has_lock}" = false ]; then
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::client/package.json và client/package-lock.json đều không có trên bản checkout này, bỏ qua các bước frontend."
+          elif [ "${has_pkg}" = true ] && [ "${has_lock}" = true ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::error::client/ không đầy đủ: package.json=${has_pkg}, package-lock.json=${has_lock}."
+            exit 1
+          fi
+
+      - name: Set up Node.js
+        if: steps.detect.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+
+      - name: Install dependencies
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Typecheck
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm run typecheck
+
+      - name: Test
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm test
+
+      - name: Build
+        if: steps.detect.outputs.run == 'true'
+        working-directory: client
+        run: npm run build
