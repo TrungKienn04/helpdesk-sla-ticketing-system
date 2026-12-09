@@ -1,0 +1,4 @@
+# Script shell được mount vào container Linux nên phải giữ LF.
+*.sh text eol=lf
+# Prisma lưu checksum của migration nên mọi máy phải nhận cùng nội dung byte.
+server/prisma/migrations/** text eol=lf
