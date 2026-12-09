@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -151,6 +151,74 @@ describe("Sign in", () => {
     renderApp("/login?notice=password_changed&expired=1");
     expect(screen.getByText("Your password was changed. Sign in again with your new password.")).toBeInTheDocument();
     expect(screen.queryByText("Your session expired. Sign in again to continue.")).not.toBeInTheDocument();
+  });
+
+  describe("Tài khoản dùng thử", () => {
+    const ACCOUNTS = [
+      ["Quản trị viên", "admin01@demo.example.test"],
+      ["Agent hỗ trợ", "agent01@demo.example.test"],
+      ["Khách hàng", "customer01@demo.example.test"],
+    ] as const;
+
+    it("hiện nhóm có nhãn, 3 mục bấm được và dòng ghi chú mật khẩu", () => {
+      renderApp("/login");
+      const group = screen.getByRole("region", { name: "Tài khoản dùng thử" });
+      for (const [label, email] of ACCOUNTS) {
+        expect(within(group).getByRole("button", { name: new RegExp(`${label}.*${email}`) })).toBeInTheDocument();
+      }
+      expect(within(group).getAllByRole("button")).toHaveLength(3);
+      expect(within(group).getByText("Mật khẩu dùng thử được cung cấp kèm hồ sơ ứng tuyển.")).toBeInTheDocument();
+    });
+
+    it.each(ACCOUNTS)("bấm %s: điền email, không điền mật khẩu, chuyển focus sang ô mật khẩu, không gửi request", async (label, email) => {
+      let calls = 0;
+      server.use(http.post("*/api/v1/auth/login", () => ((calls += 1), HttpResponse.json({}))));
+      renderApp("/login");
+      await userEvent.setup().click(screen.getByRole("button", { name: new RegExp(label) }));
+      expect(screen.getByLabelText("Email")).toHaveValue(email);
+      expect(screen.getByLabelText("Password")).toHaveValue("");
+      expect(screen.getByLabelText("Password")).toHaveFocus();
+      expect(calls).toBe(0);
+    });
+
+    it("chọn bằng bàn phím (Tab rồi Enter/Space) và giữ mật khẩu đã nhập", async () => {
+      renderApp("/login");
+      const user = await fill("customer@example.test", "mat-khau-dang-go");
+      const button = screen.getByRole("button", { name: /Agent hỗ trợ/ });
+      button.focus();
+      await user.keyboard("{Enter}");
+      expect(screen.getByLabelText("Email")).toHaveValue("agent01@demo.example.test");
+      expect(screen.getByLabelText("Password")).toHaveValue("mat-khau-dang-go");
+      screen.getByRole("button", { name: /Khách hàng/ }).focus();
+      await user.keyboard(" ");
+      expect(screen.getByLabelText("Email")).toHaveValue("customer01@demo.example.test");
+    });
+
+    it("xóa lỗi cũ của ô Email khi điền sẵn email", async () => {
+      renderApp("/login");
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      expect(await screen.findByText("Enter your email.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /Quản trị viên/ }));
+      expect(screen.queryByText("Enter your email.")).not.toBeInTheDocument();
+    });
+
+    it("điền sẵn email rồi nhập mật khẩu: request gửi đúng email đã điền và mật khẩu người dùng gõ", async () => {
+      let sent: { email?: string; password?: string } | null = null;
+      server.use(
+        http.post("*/api/v1/auth/login", async ({ request }) => {
+          sent = (await request.json()) as { email?: string; password?: string };
+          return HttpResponse.json({ data: { accessToken: "token-customer-1", tokenType: "Bearer", expiresIn: 3600, user: USERS.CUSTOMER } });
+        }),
+      );
+      const { router } = renderApp("/login");
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /Khách hàng/ }));
+      await user.type(screen.getByLabelText("Password"), "mat-khau-nguoi-dung-go");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+      await waitFor(() => expect(currentPath(router)).toBe("/customer/requests"));
+      expect(sent).toEqual({ email: "customer01@demo.example.test", password: "mat-khau-nguoi-dung-go" });
+    });
   });
 
   it("không có liên kết Sign up hoặc Register", () => {

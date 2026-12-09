@@ -8,6 +8,7 @@ import { ApiError, NetworkError, isIgnorable } from "../../api/errors";
 import { session, useSession } from "../../session/session";
 import { ThemeSwitch } from "../../ui/AppShell";
 import { Banner, Field, Logo, PrimaryButton } from "../../ui/primitives";
+import { DEMO_ACCOUNTS } from "./demoAccounts";
 
 const NOTICES: Record<string, string> = {
   name_changed: "Your display name was updated. Sign in again to continue.",
@@ -67,6 +68,14 @@ export function LoginPage() {
 
   const notice = NOTICES[params.get("notice") ?? ""];
   const expired = !notice && params.get("expired") === "1";
+
+  // Chỉ điền email: không chạm vào mật khẩu đã nhập, xóa lỗi cũ của ô email và chuyển focus sang ô mật khẩu.
+  function fillDemoEmail(demoEmail: string) {
+    setEmail(demoEmail);
+    setErrors((prev) => ({ ...prev, email: undefined }));
+    setFormError(null);
+    passwordRef.current?.focus();
+  }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -131,6 +140,29 @@ export function LoginPage() {
               {mutation.isPending ? "Signing in..." : "Sign in"}
             </PrimaryButton>
           </form>
+
+          <section aria-labelledby="demo-accounts-title" className="mt-gutter-xl pt-gutter-xl border-t border-light-outline dark:border-dark-outline">
+            <h2 id="demo-accounts-title" className="font-label text-label-md font-semibold text-light-on-surface dark:text-dark-on-surface mb-gutter-sm">
+              Tài khoản dùng thử
+            </h2>
+            <ul className="flex flex-col gap-gutter-sm">
+              {DEMO_ACCOUNTS.map((account) => (
+                <li key={account.role}>
+                  <button
+                    type="button"
+                    onClick={() => fillDemoEmail(account.email)}
+                    className="w-full min-h-[44px] sm:min-h-[40px] px-gutter-md py-gutter-xs flex flex-col items-start justify-center text-left rounded-sm border border-light-outline dark:border-dark-outline bg-light-surface dark:bg-dark-surface hover:bg-light-surface-secondary dark:hover:bg-dark-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus-ring dark:focus-visible:ring-dark-focus-ring"
+                  >
+                    <span className="font-label text-label-md font-semibold text-light-on-surface dark:text-dark-on-surface">{account.label}</span>
+                    <span className="font-caption text-caption text-light-on-surface-muted dark:text-dark-on-surface-muted break-all">{account.email}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-gutter-sm font-caption text-caption text-light-on-surface-muted dark:text-dark-on-surface-muted">
+              Mật khẩu dùng thử được cung cấp kèm hồ sơ ứng tuyển.
+            </p>
+          </section>
         </div>
       </main>
     </div>
